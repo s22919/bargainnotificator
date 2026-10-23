@@ -1,0 +1,8 @@
+# prywatne ustawienia (link webhooka) - wzór jest w config.example.ini
+config.ini
+# stan programu - każdy ma własny
+widziane.json
+
+.venv/
+__pycache__/
+*.pyc
