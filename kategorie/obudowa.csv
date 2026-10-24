@@ -1,1 +1,21 @@
-aktywny;nazwa;serwis;szukaj;cena_min;cena_max;wymagane_slowa;wykluczone_slowa
+﻿aktywny;nazwa;serwis;szukaj;cena_min;cena_max;wymagane_slowa;wykluczone_slowa;szacowana_cena;marza
+nie;Fractal Design North;oba;fractal design north;0;340;fractal,north;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;490;31%
+nie;Fractal Design Meshify 2 Compact;oba;meshify 2 compact;0;;meshify,2,compact;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;Fractal Design Meshify C;oba;fractal meshify c;0;140;meshify,c;2,kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;200;30%
+nie;Fractal Design Pop Air;oba;fractal pop air;0;90;pop,air;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;130;31%
+nie;Lian Li Lancool 216;oba;lancool 216;0;;lancool,216;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;Lian Li Lancool II Mesh;oba;lancool ii mesh;0;;lancool,ii,mesh;iii,kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;Lian Li O11 Dynamic EVO;oba;o11 dynamic evo;0;450;o11,evo;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;650;31%
+nie;NZXT H510;oba;nzxt h510;0;175;h510;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;250;30%
+nie;NZXT H5 Flow;oba;nzxt h5 flow;0;220;h5,flow;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;310;29%
+nie;NZXT H7 Flow;oba;nzxt h7 flow;0;240;h7,flow;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;350;31%
+nie;Corsair 3000D Airflow;oba;corsair 3000d;0;;3000d;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;Corsair 4000D Airflow;oba;corsair 4000d;0;210;4000d;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;300;30%
+nie;Corsair 5000D Airflow;oba;corsair 5000d;0;;5000d;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;be quiet! Pure Base 500DX;oba;pure base 500dx;0;210;pure,base,500dx;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;300;30%
+nie;Phanteks Eclipse P400A;oba;phanteks p400a;0;145;p400a;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;210;31%
+nie;Cooler Master MasterBox TD500 Mesh;oba;td500 mesh;0;;td500;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;Endorfy Ventum 200 Air;oba;endorfy ventum 200;0;125;ventum,200;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;180;31%
+nie;Montech Air 903;oba;montech air 903;0;;air,903;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;Deepcool CH560;oba;deepcool ch560;0;;ch560;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;
+nie;Zalman i3 Neo;oba;zalman i3 neo;0;;zalman,i3;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;;

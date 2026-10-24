@@ -6,13 +6,11 @@ from datetime import datetime
 from urllib.parse import quote, urlencode, urlparse, parse_qsl, urlunparse
 
 from bs4 import BeautifulSoup
-from curl_cffi import requests
+
+import http_client
 
 OLX = "olx"
 ALLEGRO = "allegro"
-
-# curl_cffi podszywa się pod Chrome - bez tego OLX zwraca 403
-_session = requests.Session(impersonate="chrome")
 
 
 @dataclass
@@ -43,10 +41,25 @@ def _set_query_param(url: str, key: str, value: str) -> str:
     return urlunparse(parts._replace(query=urlencode(params, safe=":[]")))
 
 
-def build_search_url(site: str, query: str) -> str:
+# kategorie serwisów odpowiadające naszym plikom kategorii - dzięki nim w wynikach nie ma laptopów i zestawów
+OLX_CATEGORIES = {
+    "procesor": "procesory",
+    "plytaglowna": "plyty-glowne",
+    "ram": "pamieci-ram",
+    "gpu": "karty-graficzne",
+    "dyski": "dyski",
+    "zasilacze": "zasilacze",
+    "obudowa": "obudowy",
+    "chlodzenie": "chlodzenie-do-komputerow",
+}
+ALLEGRO_COMPONENTS = "komputery/podzespoly-komputerowe-4226"
+
+
+def build_search_url(site: str, query: str, category: str = "") -> str:
     """Zwraca link wyszukiwania posortowany od najnowszych.
 
-    `query` może być gotowym linkiem albo samą frazą."""
+    `query` może być gotowym linkiem albo samą frazą. Fraza z kategorią z OLX_CATEGORIES
+    szuka tylko w odpowiedniej kategorii serwisu."""
     if query.startswith("http"):
         if site == OLX:
             return _set_query_param(query, "search[order]", "created_at:desc")
@@ -54,16 +67,73 @@ def build_search_url(site: str, query: str) -> str:
 
     slug = quote(re.sub(r"\s+", "-", query.strip().lower()))
     if site == OLX:
-        return f"https://www.olx.pl/oferty/q-{slug}/?search%5Border%5D=created_at:desc"
-    return f"https://allegrolokalnie.pl/oferty/q/{slug}?sort=startingTime-desc"
+        path = f"elektronika/komputery/podzespoly-i-czesci/{OLX_CATEGORIES[category]}/" if category in OLX_CATEGORIES else "oferty/"
+        return f"https://www.olx.pl/{path}q-{slug}/?search%5Border%5D=created_at:desc"
+    path = f"{ALLEGRO_COMPONENTS}/" if category in OLX_CATEGORIES else ""
+    return f"https://allegrolokalnie.pl/oferty/{path}q/{slug}?sort=startingTime-desc"
 
 
-def fetch_offers(site: str, url: str) -> list[Offer]:
-    resp = _session.get(url, timeout=30)
-    resp.raise_for_status()
+def page_url(url: str, page: int) -> str:
+    return url if page == 1 else _set_query_param(url, "page", str(page))
+
+
+def fetch_offers(site: str, url: str, wait_if_blocked: bool = False) -> list[Offer]:
+    resp = http_client.get(url, wait_if_blocked=wait_if_blocked)
     if site == OLX:
         return _parse_olx(resp.text)
     return _parse_allegro(resp.text)
+
+
+@dataclass
+class ShopProduct:
+    name: str
+    category: str
+    price: float
+
+
+def fetch_skapiec(query: str) -> list[ShopProduct]:
+    """Najniższe ceny nowych produktów z porównywarki skapiec.pl (zbiera oferty wielu sklepów, m.in. x-kom).
+    Kategoria to numer kategorii Skąpca (np. 14 = karty graficzne)."""
+    resp = http_client.get("https://www.skapiec.pl/szukaj", params={"query": query})
+    soup = BeautifulSoup(resp.text, "html.parser")
+    products = []
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "")
+        except ValueError:
+            continue
+        listing = data.get("mainEntity") if isinstance(data, dict) else None
+        if not isinstance(listing, dict) or listing.get("@type") != "ItemList":
+            continue
+        for element in listing.get("itemListElement", []):
+            item = element.get("item", {})
+            price = (item.get("offers") or {}).get("lowPrice")
+            category = re.search(r"/cat/(\d+)/", item.get("url", ""))
+            if price:
+                products.append(ShopProduct(
+                    name=item.get("name", ""),
+                    category=category.group(1) if category else "",
+                    price=float(price),
+                ))
+    return products
+
+
+def fetch_morele(query: str) -> list[ShopProduct]:
+    """Produkty nowe z wyszukiwarki morele.net (pierwsza strona wyników)."""
+    resp = http_client.get("https://www.morele.net/wyszukiwarka/", params={"q": query})
+    soup = BeautifulSoup(resp.text, "html.parser")
+    products = []
+    for card in soup.select('[data-testid="product-card"][data-product-price]'):
+        try:
+            price = float(card["data-product-price"])
+        except ValueError:
+            continue
+        products.append(ShopProduct(
+            name=card.get("data-product-name", ""),
+            category=card.get("data-product-category-name", ""),
+            price=price,
+        ))
+    return products
 
 
 def _parse_olx(html: str) -> list[Offer]:
@@ -94,9 +164,8 @@ def _parse_olx(html: str) -> list[Offer]:
     return offers
 
 
-def _parse_price(text: str) -> float | None:
-    digits = re.sub(r"[^\d,]", "", text).replace(",", ".")
-    return float(digits) if digits else None
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", text)
 
 
 def _parse_allegro(html: str) -> list[Offer]:
@@ -110,10 +179,10 @@ def _parse_allegro(html: str) -> list[Offer]:
         price_el = card.select_one(".mlc-itembox__price .ml-offer-price")
         price = None
         if price_el:
-            dollars = price_el.select_one(".ml-offer-price__dollars")
-            cents = price_el.select_one(".ml-offer-price__cents")
-            text = (dollars.get_text() if dollars else "") + ("," + cents.get_text() if cents else "")
-            price = _parse_price(text)
+            dollars = _digits(price_el.select_one(".ml-offer-price__dollars").get_text()) if price_el.select_one(".ml-offer-price__dollars") else ""
+            cents = _digits(price_el.select_one(".ml-offer-price__cents").get_text()) if price_el.select_one(".ml-offer-price__cents") else ""
+            if dollars:
+                price = float(dollars) + (int(cents) / 100 if cents else 0)
         location_el = card.select_one(".mlc-itembox__location")
         img_el = card.select_one(".mlc-itembox__image img")
         offers.append(Offer(

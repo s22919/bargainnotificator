@@ -16,14 +16,19 @@ def format_price(price: float) -> str:
 
 def send(webhook_url: str, user_id: str, search: Search, offer: Offer) -> None:
     fields = [{"name": "Cena", "value": format_price(offer.price), "inline": True}]
+    if search.estimated_price:
+        margin = (search.estimated_price - offer.price) / search.estimated_price
+        fields.append({"name": "Szacowana cena", "value": format_price(search.estimated_price), "inline": True})
+        fields.append({"name": "Marża", "value": f"{margin:.0%}", "inline": True})
     if offer.location:
         fields.append({"name": "Lokalizacja", "value": offer.location, "inline": True})
+    footer = [SITE_NAMES.get(offer.site, offer.site), search.category, search.subcategory, search.name]
     embed = {
         "title": offer.title[:256],
         "url": offer.url,
         "color": SITE_COLORS.get(offer.site, 0x5865F2),
         "fields": fields,
-        "footer": {"text": f"{SITE_NAMES.get(offer.site, offer.site)} · {search.category} · {search.name}"},
+        "footer": {"text": " · ".join(part for part in footer if part)},
     }
     if offer.image:
         embed["thumbnail"] = {"url": offer.image}

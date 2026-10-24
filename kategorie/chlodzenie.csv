@@ -1,1 +1,21 @@
-aktywny;nazwa;serwis;szukaj;cena_min;cena_max;wymagane_slowa;wykluczone_slowa
+﻿aktywny;nazwa;serwis;szukaj;cena_min;cena_max;wymagane_slowa;wykluczone_slowa;szacowana_cena;marza
+nie;Arctic Freezer 34 eSports DUO;oba;arctic freezer 34;0;70;freezer,34;liquid,kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;100;30%
+nie;Arctic Freezer 36;oba;arctic freezer 36;0;70;freezer,36;liquid,kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;100;30%
+nie;Arctic Liquid Freezer II 240;oba;liquid freezer ii 240;0;210;liquid,freezer,ii,240;iii,kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;300;30%
+nie;Arctic Liquid Freezer II 360;oba;liquid freezer ii 360;0;190;liquid,freezer,ii,360;iii,kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;270;30%
+nie;Arctic Liquid Freezer III 360;oba;liquid freezer iii 360;0;190;liquid,freezer,iii,360;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;270;30%
+nie;be quiet! Dark Rock Pro 4;oba;dark rock pro 4;0;140;dark,rock,pro,4;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;200;30%
+nie;be quiet! Dark Rock 4;oba;dark rock 4;0;105;dark,rock,4;pro,kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;150;30%
+nie;be quiet! Pure Rock 2;oba;pure rock 2;0;90;pure,rock,2;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;130;31%
+nie;Noctua NH-D15;oba;noctua nh-d15;0;210;nh-d15;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;300;30%
+nie;Noctua NH-U12S;oba;noctua nh-u12s;0;140;nh-u12s;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;200;30%
+nie;Thermalright Peerless Assassin 120 SE;oba;peerless assassin 120;0;120;peerless,assassin;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;170;29%
+nie;Thermalright Phantom Spirit 120 SE;oba;phantom spirit 120;0;130;phantom,spirit;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;190;32%
+nie;Deepcool AK400;oba;deepcool ak400;0;65;ak400;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;95;32%
+nie;Deepcool AK620;oba;deepcool ak620;0;140;ak620;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;200;30%
+nie;Deepcool AG400;oba;deepcool ag400;0;70;ag400;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;100;30%
+nie;Cooler Master Hyper 212;oba;hyper 212;0;75;hyper,212;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;105;29%
+nie;Endorfy Fortis 5;oba;endorfy fortis 5;0;105;fortis,5;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;150;30%
+nie;SilentiumPC Fera 5;oba;silentiumpc fera 5;0;65;fera,5;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;90;28%
+nie;Corsair iCUE H100i;oba;corsair h100i;0;115;h100i;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;160;28%
+nie;NZXT Kraken X63;oba;nzxt kraken x63;0;195;kraken,x63;kupie,zamienie,uszkodzon,na czesci,laptop,notebook,komputer,zestaw,pc,lenovo,dell,hp,acer,thinkpad,legion,omen,victus,rtx,gtx,ssd;280;30%

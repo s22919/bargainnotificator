@@ -1,0 +1,21 @@
+﻿aktywny;nazwa;serwis;szukaj;cena_min;cena_max;wymagane_slowa;wykluczone_slowa;rok_premiery;cena_premierowa;cena_nowego;zrodlo_ceny_nowego;szacowana_cena;marza
+nie;Fractal Design North;oba;fractal design north;0;210;fractal,north;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2022;699;700;premiera 2022;300;30%
+nie;Fractal Design Meshify 2 Compact;oba;meshify 2 compact;0;150;meshify,2,compact;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2021;549;550;premiera 2021;220;32%
+nie;Fractal Design Meshify C;oba;fractal meshify c;0;90;meshify,c;2,kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2017;449;450;premiera 2017;125;28%
+nie;Fractal Design Pop Air;oba;fractal pop air;0;120;pop,air;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2022;399;400;premiera 2022;170;29%
+nie;Lian Li Lancool 216;oba;lancool 216;0;165;lancool,216;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2023;499;500;premiera 2023;230;28%
+nie;Lian Li Lancool II Mesh;oba;lancool ii mesh;0;125;lancool,ii,mesh;iii,kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2020;499;500;premiera 2020;180;31%
+nie;Lian Li O11 Dynamic EVO;oba;o11 dynamic evo;0;240;o11,evo;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2022;799;800;premiera 2022;340;29%
+nie;NZXT H510;oba;nzxt h510;0;100;h510;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2020;399;400;premiera 2020;145;31%
+nie;NZXT H5 Flow;oba;nzxt h5 flow;0;135;h5,flow;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2022;449;450;premiera 2022;195;31%
+nie;NZXT H7 Flow;oba;nzxt h7 flow;0;195;h7,flow;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2022;649;650;premiera 2022;280;30%
+nie;Corsair 3000D Airflow;oba;corsair 3000d;0;130;3000d;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2023;399;400;premiera 2023;185;30%
+nie;Corsair 4000D Airflow;oba;corsair 4000d;0;115;4000d;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2020;449;450;premiera 2020;165;30%
+nie;Corsair 5000D Airflow;oba;corsair 5000d;0;195;5000d;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2021;699;700;premiera 2021;280;30%
+nie;be quiet! Pure Base 500DX;oba;pure base 500dx;0;125;pure,base,500dx;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2020;499;500;premiera 2020;180;31%
+nie;Phanteks Eclipse P400A;oba;phanteks p400a;0;100;p400a;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2020;399;400;premiera 2020;145;31%
+nie;Cooler Master MasterBox TD500 Mesh;oba;td500 mesh;0;115;td500;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2020;449;450;premiera 2020;165;30%
+nie;Endorfy Ventum 200 Air;oba;endorfy ventum 200;0;90;ventum,200;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2022;299;300;premiera 2022;130;31%
+nie;Montech Air 903;oba;montech air 903;0;130;air,903;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2023;399;400;premiera 2023;185;30%
+nie;Deepcool CH560;oba;deepcool ch560;0;130;ch560;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2023;399;400;premiera 2023;185;30%
+nie;Zalman i3 Neo;oba;zalman i3 neo;0;45;zalman,i3;kupie,zamienie,uszkodzon,na czesci,laptop,komputer,zestaw,ryzen,intel,rtx,gtx,radeon,i5,i7,ram,ssd;2019;199;200;premiera 2019;65;31%
