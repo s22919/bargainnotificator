@@ -51,11 +51,11 @@ Powiadomienie na Discordzie pokazuje też szacowaną cenę i marżę dla ceny te
 
 | plik | co robi |
 |---|---|
-| `aktualizuj_ceny.bat` | liczy **medianę cen z obecnych ogłoszeń** na OLX i Allegro Lokalnie (folder `kategorie`). Odrzuca ceny skrajne (poniżej 50% i powyżej 200% mediany). Przelicza `szacowana_cena`, `cena_max` i `marza`. Pełne przeliczenie trwa około pół godziny. Jedna kategoria: `aktualizuj_ceny.bat --kategoria gpu` |
+| `aktualizuj_ceny.bat` | liczy **medianę cen z obecnych ogłoszeń** na OLX i Allegro Lokalnie (folder `kategorie`). Odrzuca ceny skrajne (poniżej 50% i powyżej 200% mediany). Przelicza `szacowana_cena`, `cena_max` i `marza`. Pełne przeliczenie trwa około pół godziny. Jedna kategoria: `aktualizuj_ceny.bat --kategoria gpu`. Tylko OLX (Allegro Lokalnie często blokuje i przeliczanie trwa wtedy wiele godzin): `aktualizuj_ceny.bat --serwis olx` |
 | `aktualizuj_ceny_test.bat` | to samo dla folderu testowego `kategorie_test`, ale **ze wzoru** (opis niżej) |
 | `przelicz_marze.bat` | po ręcznej zmianie `cena_max` lub `szacowana_cena` przelicza tylko kolumnę `marza` |
 
-Jeśli ogłoszeń jest za mało (poniżej 3): karta graficzna dostaje medianę całego modelu (np. wszystkie RTX 3060), a inne przedmioty cenę ze wzoru z folderu `kategorie_test`. Źródło ceny widać w kolumnie `zrodlo_szacunku`. Przed uruchomieniem zamknij pliki CSV w Excelu, bo inaczej nie da się ich zapisać.
+Jeśli ogłoszeń jest za mało (poniżej 3): karta graficzna dostaje medianę całego modelu (np. wszystkie RTX 3060), a inne przedmioty cenę ze wzoru z folderu `kategorie_test`. Ta cena jest mnożona przez poprawkę dla kategorii, czyli o ile ceny z ogłoszeń są średnio wyższe lub niższe od wzoru (liczone na przedmiotach, które mają obie ceny; wzór nie zna obecnych cen rynkowych, np. drożejącego RAM-u). Źródło ceny widać w kolumnie `zrodlo_szacunku`. Przed uruchomieniem zamknij pliki CSV w Excelu, bo inaczej nie da się ich zapisać.
 
 ### Folder testowy `kategorie_test`
 

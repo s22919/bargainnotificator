@@ -5,7 +5,8 @@ Tryby:
   python aktualizuj_ceny.py --test       wzór: cena nowego (morele.net) minus utrata wartości (folder kategorie_test)
   python aktualizuj_ceny.py --marza      tylko przelicza marżę z obecnych szacowana_cena i cena_max
 
-Dodatkowo: --kategoria gpu (tylko jedna kategoria), --folder NAZWA (inny folder).
+Dodatkowo: --kategoria gpu (tylko jedna kategoria), --folder NAZWA (inny folder),
+--serwis olx (mediana tylko z jednego serwisu, np. gdy Allegro Lokalnie blokuje).
 """
 import argparse
 import configparser
@@ -248,6 +249,7 @@ def main() -> None:
     parser.add_argument("--marza", action="store_true", help="tylko przelicz marżę")
     parser.add_argument("--kategoria", help="tylko ta kategoria (nazwa pliku bez .csv)")
     parser.add_argument("--folder", help="folder kategorii")
+    parser.add_argument("--serwis", choices=["olx", "allegro"], help="mediana tylko z ogłoszeń tego serwisu")
     args = parser.parse_args()
 
     settings = load_settings()
@@ -272,7 +274,7 @@ def main() -> None:
         for path in paths:
             for row in read_rows(path)[1]:
                 try:
-                    to_fetch += searches_for_row(path.stem, row)
+                    to_fetch += row_searches(path.stem, row, args.serwis)
                 except ValueError:
                     pass
         used.prefetch(to_fetch)
@@ -284,8 +286,10 @@ def main() -> None:
         if not args.test and not args.marza:
             if "zrodlo_szacunku" not in headers:
                 headers.insert(headers.index("szacowana_cena") if "szacowana_cena" in headers else len(headers), "zrodlo_szacunku")
-            subcategory_prices = subcategory_estimates(category, rows, used)
+            subcategory_prices = subcategory_estimates(category, rows, used, args.serwis)
             formula_prices = test_folder_prices(path.name)
+            factor = formula_calibration(category, rows, used, formula_prices, args.serwis)
+            print(f"  poprawka wzoru względem ogłoszeń: × {factor:.2f}")
 
         for row in rows:
             name = row.get("nazwa") or row.get("szukaj", "")
@@ -293,7 +297,7 @@ def main() -> None:
                 update_margin(row)
                 continue
             try:
-                searches = searches_for_row(category, row)
+                searches = row_searches(category, row, args.serwis)
             except ValueError as e:
                 print(f"  {name}: pominięto ({e})")
                 continue
@@ -311,7 +315,7 @@ def main() -> None:
                     estimate, count = subcategory_prices[row["podkategoria"]]
                     info = f"ogłoszenia modelu {row['podkategoria']} ({count})"
                 if estimate is None and formula_prices.get(name):
-                    estimate, info = formula_prices[name], "wzór (kategorie_test)"
+                    estimate, info = formula_prices[name] * factor, f"wzór × {factor:.2f} (kategorie_test)"
                 if estimate is not None:
                     row["zrodlo_szacunku"] = info
 
@@ -324,7 +328,12 @@ def main() -> None:
     print("Gotowe.")
 
 
-def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices) -> dict[str, tuple[float, int]]:
+def row_searches(category: str, row: dict, site: str | None = None) -> list[Search]:
+    """Wyszukiwania wiersza, opcjonalnie tylko w jednym serwisie."""
+    return [s for s in searches_for_row(category, row) if site is None or s.site == site]
+
+
+def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices, site: str | None = None) -> dict[str, tuple[float, int]]:
     """Mediana dla całej podkategorii (np. wszystkie RTX 3060 niezależnie od producenta).
     Wymagane słowa podkategorii = te, które mają wszystkie jej wiersze (bez nazwy producenta)."""
     groups: dict[str, list[dict]] = {}
@@ -334,8 +343,10 @@ def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices) -> 
     result = {}
     for subcategory, sub_rows in groups.items():
         try:
-            searches = searches_for_row(category, sub_rows[0])
+            searches = row_searches(category, sub_rows[0], site)
         except ValueError:
+            continue
+        if not searches:
             continue
         common = set(searches[0].required)
         for row in sub_rows[1:]:
@@ -345,6 +356,29 @@ def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices) -> 
         if estimate is not None:
             result[subcategory] = (estimate, count)
     return result
+
+
+MIN_CALIBRATION_PAIRS = 5
+
+
+def formula_calibration(category: str, rows: list[dict], used: UsedPrices, formula_prices: dict[str, float],
+                        site: str | None = None) -> float:
+    """Ile razy ceny z ogłoszeń są wyższe od wzoru (mediana z przedmiotów, które mają obie ceny).
+    Wzór nie zna obecnych cen rynkowych (np. drożejącego RAM-u), więc braki uzupełniamy wzorem × ta poprawka."""
+    ratios = []
+    for row in rows:
+        formula_price = formula_prices.get(row.get("nazwa", ""))
+        if not formula_price:
+            continue
+        try:
+            searches = row_searches(category, row, site)
+        except ValueError:
+            continue
+        if searches:
+            estimate, _ = used.estimate(searches)
+            if estimate is not None:
+                ratios.append(estimate / formula_price)
+    return statistics.median(ratios) if len(ratios) >= MIN_CALIBRATION_PAIRS else 1.0
 
 
 def test_folder_prices(file_name: str) -> dict[str, float]:
