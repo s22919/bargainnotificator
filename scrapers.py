@@ -11,6 +11,11 @@ import http_client
 
 OLX = "olx"
 ALLEGRO = "allegro"
+EBAY = "ebay"
+# gotowe komputery - osobna kategoria pobierania (bez pliku CSV), wyceniana z sumy części
+PCS = "komputery"
+# stan przedmiotu: nowy, używany, uszkodzony ("" = serwis nie podał)
+NEW, USED, DAMAGED = "new", "used", "damaged"
 
 
 @dataclass
@@ -23,6 +28,9 @@ class Offer:
     created: datetime | None = None  # tylko OLX podaje datę dodania
     location: str = ""
     image: str = ""
+    condition: str = ""
+    original_price: str = ""  # eBay: cena w obcej walucie i wysyłka, przed przeliczeniem na zł
+    description: str = ""  # opis ogłoszenia (tylko OLX podaje go na liście ofert)
 
 
 def site_from_url(url: str) -> str | None:
@@ -53,6 +61,17 @@ OLX_CATEGORIES = {
     "chlodzenie": "chlodzenie-do-komputerow",
 }
 ALLEGRO_COMPONENTS = "komputery/podzespoly-komputerowe-4226"
+# podkategorie Allegro Lokalnie (dyski nie mają własnej - wtedy wszystkie podzespoły)
+ALLEGRO_CATEGORIES = {
+    "procesor": "podzespoly-komputerowe/procesory-257222",
+    "plytaglowna": "podzespoly-komputerowe/plyty-glowne-4228",
+    "ram": "podzespoly-komputerowe/pamiec-ram-257226",
+    "gpu": "podzespoly-komputerowe/karty-graficzne-260019",
+    "dyski": ALLEGRO_COMPONENTS,
+    "zasilacze": "podzespoly-komputerowe/zasilacze-259437",
+    "obudowa": "podzespoly-komputerowe/obudowy-259436",
+    "chlodzenie": "podzespoly-komputerowe/chlodzenie-i-tuning-260015",
+}
 
 
 def build_search_url(site: str, query: str, category: str = "") -> str:
@@ -65,6 +84,9 @@ def build_search_url(site: str, query: str, category: str = "") -> str:
             return _set_query_param(query, "search[order]", "created_at:desc")
         return _set_query_param(query, "sort", "startingTime-desc")
 
+    if site == EBAY:
+        import ebay  # import tutaj, bo ebay.py importuje ten moduł
+        return ebay.search_url(query)
     slug = quote(re.sub(r"\s+", "-", query.strip().lower()))
     if site == OLX:
         path = f"elektronika/komputery/podzespoly-i-czesci/{OLX_CATEGORIES[category]}/" if category in OLX_CATEGORIES else "oferty/"
@@ -73,11 +95,29 @@ def build_search_url(site: str, query: str, category: str = "") -> str:
     return f"https://allegrolokalnie.pl/oferty/{path}q/{slug}?sort=startingTime-desc"
 
 
+def category_feed_url(site: str, category: str) -> str | None:
+    """Najnowsze ogłoszenia z całej kategorii serwisu (None = kategoria bez odpowiednika w serwisie)."""
+    if category == PCS:
+        if site == OLX:
+            return "https://www.olx.pl/elektronika/komputery/komputery-stacjonarne/?search%5Border%5D=created_at:desc"
+        if site == ALLEGRO:
+            return "https://allegrolokalnie.pl/oferty/komputery/komputery-stacjonarne-486?sort=startingTime-desc"
+        return None
+    if site == OLX and category in OLX_CATEGORIES:
+        return f"https://www.olx.pl/elektronika/komputery/podzespoly-i-czesci/{OLX_CATEGORIES[category]}/?search%5Border%5D=created_at:desc"
+    if site == ALLEGRO and category in ALLEGRO_CATEGORIES:
+        return f"https://allegrolokalnie.pl/oferty/{ALLEGRO_CATEGORIES[category]}?sort=startingTime-desc"
+    return None
+
+
 def page_url(url: str, page: int) -> str:
     return url if page == 1 else _set_query_param(url, "page", str(page))
 
 
 def fetch_offers(site: str, url: str, wait_if_blocked: bool = False) -> list[Offer]:
+    if site == EBAY:
+        import ebay
+        return ebay.fetch(url)
     resp = http_client.get(url, wait_if_blocked=wait_if_blocked)
     if site == OLX:
         return _parse_olx(resp.text)
@@ -151,6 +191,7 @@ def _parse_olx(html: str) -> list[Offer]:
         regular = (ad.get("price") or {}).get("regularPrice") or {}
         city = ((ad.get("location") or {}).get("cityName")) or ""
         photos = ad.get("photos") or []
+        state = next((p.get("normalizedValue") for p in ad.get("params") or [] if p.get("key") == "state"), "")
         offers.append(Offer(
             id=str(ad["id"]),
             site=OLX,
@@ -160,8 +201,31 @@ def _parse_olx(html: str) -> list[Offer]:
             created=datetime.fromisoformat(ad["createdTime"]) if ad.get("createdTime") else None,
             location=city,
             image=photos[0] if photos else "",
+            condition=state if state in (NEW, USED, DAMAGED) else "",
+            description=re.sub(r"<[^>]+>", " ", ad.get("description") or ""),
         ))
     return offers
+
+
+# Allegro Lokalnie podaje stan tylko w danych strony (schema.org), po adresie oferty
+SCHEMA_CONDITIONS = {"NewCondition": NEW, "UsedCondition": USED, "RefurbishedCondition": USED, "DamagedCondition": DAMAGED}
+
+
+def _allegro_conditions(soup: BeautifulSoup) -> dict[str, str]:
+    conditions = {}
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "")
+        except ValueError:
+            continue
+        if not isinstance(data, dict) or data.get("@type") != "ItemList":
+            continue
+        for element in data.get("itemListElement", []):
+            item = element.get("item", {})
+            condition = SCHEMA_CONDITIONS.get(str(item.get("itemCondition", "")).rsplit("/", 1)[-1])
+            if item.get("url") and condition:
+                conditions[urlparse(item["url"]).path] = condition
+    return conditions
 
 
 def _digits(text: str) -> str:
@@ -170,6 +234,7 @@ def _digits(text: str) -> str:
 
 def _parse_allegro(html: str) -> list[Offer]:
     soup = BeautifulSoup(html, "html.parser")
+    conditions = _allegro_conditions(soup)
     offers = []
     for card in soup.select("a.mlc-card.mlc-itembox"):
         offer_id = card.get("data-card-analytics-click")
@@ -193,5 +258,6 @@ def _parse_allegro(html: str) -> list[Offer]:
             price=price,
             location=location_el.get_text(" ", strip=True) if location_el else "",
             image=img_el.get("src", "") if img_el else "",
+            condition=conditions.get(urlparse(card["href"]).path, ""),
         ))
     return offers

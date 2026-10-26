@@ -18,8 +18,8 @@ from datetime import date
 from pathlib import Path
 
 import http_client
-from items import Search, normalize, parse_price, read_rows, searches_for_row, words, write_rows
-from scrapers import Offer, ShopProduct, fetch_morele, fetch_offers, fetch_skapiec, page_url
+from items import Search, normalize, parse_price, read_rows, searches_for_row, shop_price, words, write_rows
+from scrapers import ALLEGRO, OLX, Offer, ShopProduct, fetch_morele, fetch_offers, fetch_skapiec, page_url
 
 BASE_DIR = Path(__file__).parent
 MIN_SAMPLES = 3
@@ -67,6 +67,7 @@ def load_settings() -> dict:
     cfg.read(BASE_DIR / "config.ini", encoding="utf-8")
     return {
         "target_margin": cfg.getfloat("ceny", "docelowa_marza_procent", fallback=30) / 100,
+        "min_share": cfg.getfloat("ceny", "minimalna_cena_procent", fallback=25) / 100,
         "pages": cfg.getint("ceny", "strony_ogloszen", fallback=2),
         "pause_min": cfg.getfloat("sprawdzanie", "przerwa_min_sekund", fallback=2),
         "pause_max": cfg.getfloat("sprawdzanie", "przerwa_max_sekund", fallback=5),
@@ -79,9 +80,14 @@ def round_price(price: float) -> int:
     return int(round(price / step) * step)
 
 
-def apply_estimate(row: dict, estimate: float, target_margin: float) -> None:
+def apply_estimate(row: dict, estimate: float, target_margin: float, min_share: float) -> None:
+    """Model w sklepach: powiadomienie o każdej ofercie tańszej od nowej sztuki.
+    Model wycofany: cena_max = szacowana cena używanego minus docelowa marża.
+    cena_min odcina śmieci: pudełka, licytacje od 1 zł, fałszywe ceny."""
     row["szacowana_cena"] = str(round_price(estimate))
-    row["cena_max"] = str(round_price(estimate * (1 - target_margin)))
+    row["cena_min"] = str(round_price(estimate * min_share))
+    new_price = shop_price(row)
+    row["cena_max"] = str(int(new_price) if new_price else round_price(estimate * (1 - target_margin)))
     update_margin(row)
 
 
@@ -236,10 +242,10 @@ class FormulaPrices:
         if not candidates:
             return None
 
-        new_price, source = min(candidates)
+        # zrodlo_ceny_nowego mówi, skąd jest cena_nowego: sklep albo premiera (model wycofany)
         row["cena_nowego"] = str(round_price(shop_price or launch_price))
-        row["zrodlo_ceny_nowego"] = source
-        return new_price * (1 - drop_start)
+        row["zrodlo_ceny_nowego"] = shop[1] if shop else f"premiera {int(year)}" if year else "premiera"
+        return min(candidates)[0] * (1 - drop_start)
 
 
 def main() -> None:
@@ -284,10 +290,12 @@ def main() -> None:
         headers, rows = read_rows(path)
         print(f"== {category} ({len(rows)} przedmiotów)")
         if not args.test and not args.marza:
-            if "zrodlo_szacunku" not in headers:
-                headers.insert(headers.index("szacowana_cena") if "szacowana_cena" in headers else len(headers), "zrodlo_szacunku")
+            for column in ("cena_nowego", "zrodlo_ceny_nowego", "zrodlo_szacunku"):
+                if column not in headers:
+                    headers.insert(headers.index("szacowana_cena") if "szacowana_cena" in headers else len(headers), column)
             subcategory_prices = subcategory_estimates(category, rows, used, args.serwis)
-            formula_prices = test_folder_prices(path.name)
+            test_rows = test_folder_rows(path.name)
+            formula_prices = test_folder_prices(test_rows)
             factor = formula_calibration(category, rows, used, formula_prices, args.serwis)
             print(f"  poprawka wzoru względem ogłoszeń: × {factor:.2f}")
 
@@ -308,6 +316,10 @@ def main() -> None:
                 estimate = formula.estimate(category, row, searches[0])
                 info = row.get("zrodlo_ceny_nowego", "")
             else:
+                # cena nowej sztuki ze sklepu - z folderu kategorie_test (tam pobiera ją aktualizuj_ceny_test)
+                test_row = test_rows.get(name, {})
+                row["cena_nowego"] = str(int(shop_price(test_row))) if shop_price(test_row) else ""
+                row["zrodlo_ceny_nowego"] = test_row.get("zrodlo_ceny_nowego", "") if row["cena_nowego"] else ""
                 estimate, count = used.estimate(searches)
                 info = f"ogłoszenia ({count})"
                 # za mało ogłoszeń tej wersji: najpierw cały model (GPU), potem wzór z kategorie_test
@@ -322,15 +334,15 @@ def main() -> None:
             if estimate is None:
                 print(f"  {name}: za mało danych ({info or 'brak ceny nowego i premierowej'}) - bez zmian")
                 continue
-            apply_estimate(row, estimate, settings["target_margin"])
+            apply_estimate(row, estimate, settings["target_margin"], settings["min_share"])
             print(f"  {name}: {row['szacowana_cena']} zł (max {row['cena_max']} zł, {info})")
         write_rows(path, headers, rows)
     print("Gotowe.")
 
 
 def row_searches(category: str, row: dict, site: str | None = None) -> list[Search]:
-    """Wyszukiwania wiersza, opcjonalnie tylko w jednym serwisie."""
-    return [s for s in searches_for_row(category, row) if site is None or s.site == site]
+    """Wyszukiwania wiersza, opcjonalnie tylko w jednym serwisie. Ceny liczymy z polskich serwisów (bez eBay)."""
+    return [s for s in searches_for_row(category, row) if s.site == site or site is None and s.site in (OLX, ALLEGRO)]
 
 
 def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices, site: str | None = None) -> dict[str, tuple[float, int]]:
@@ -381,13 +393,16 @@ def formula_calibration(category: str, rows: list[dict], used: UsedPrices, formu
     return statistics.median(ratios) if len(ratios) >= MIN_CALIBRATION_PAIRS else 1.0
 
 
-def test_folder_prices(file_name: str) -> dict[str, float]:
-    """Szacowane ceny ze wzoru (folder kategorie_test), po nazwie przedmiotu."""
+def test_folder_rows(file_name: str) -> dict[str, dict]:
+    """Wiersze z folderu kategorie_test, po nazwie przedmiotu."""
     path = BASE_DIR / "kategorie_test" / file_name
-    if not path.exists():
-        return {}
+    return {row.get("nazwa", ""): row for row in read_rows(path)[1]} if path.exists() else {}
+
+
+def test_folder_prices(test_rows: dict[str, dict]) -> dict[str, float]:
+    """Szacowane ceny ze wzoru (folder kategorie_test), po nazwie przedmiotu."""
     prices = {}
-    for row in read_rows(path)[1]:
+    for row in test_rows.values():
         try:
             price = parse_price(row.get("szacowana_cena", ""))
         except ValueError:

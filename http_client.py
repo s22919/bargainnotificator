@@ -51,7 +51,7 @@ def _retry_after(resp) -> float:
         return 0.0
 
 
-def get(url: str, params: dict | None = None, wait_if_blocked: bool = False):
+def get(url: str, params: dict | None = None, wait_if_blocked: bool = False, headers: dict | None = None):
     """GET z limitem tempa. Przy blokadzie rzuca Blocked (albo czeka, gdy wait_if_blocked)."""
     name = urlparse(url).netloc
     host = _host(name)
@@ -67,7 +67,7 @@ def get(url: str, params: dict | None = None, wait_if_blocked: bool = False):
             if host.next_allowed > now:
                 time.sleep(host.next_allowed - now)
 
-            resp = host.session.get(url, params=params, timeout=30)
+            resp = host.session.get(url, params=params, headers=headers, timeout=30)
             host.next_allowed = time.time() + random.uniform(settings["pause_min"], settings["pause_max"])
 
             if resp.status_code in BLOCK_STATUSES:
