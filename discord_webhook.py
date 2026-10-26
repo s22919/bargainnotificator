@@ -43,7 +43,7 @@ def headline(search: Search, offer: Offer) -> str:
     return format_price(offer.price)
 
 
-def send(webhook_url: str, user_id: str, search: Search, offer: Offer) -> None:
+def send(webhook_url: str, search: Search, offer: Offer) -> None:
     fields = price_fields(offer)
     if search.new_price:
         source = f" ({search.new_price_source})" if search.new_price_source else ""
@@ -72,14 +72,14 @@ def send(webhook_url: str, user_id: str, search: Search, offer: Offer) -> None:
         embed["thumbnail"] = {"url": offer.image}
 
     # „## ” = duża czcionka na Discordzie
-    post(webhook_url, user_id, f"**{search.name}** [{search.category}]\n## {headline(search, offer)}\n{offer.url}", embed)
+    post(webhook_url, f"**{search.name}** [{search.category}]\n## {headline(search, offer)}\n{offer.url}", embed)
 
 
 def bundle_headline(bundle: Bundle, offer: Offer) -> str:
     return f"{bundle.kind.capitalize()}: {difference(offer.price, bundle.separate_value)} niż części osobno"
 
 
-def send_bundle(webhook_url: str, user_id: str, bundle: Bundle, offer: Offer) -> None:
+def send_bundle(webhook_url: str, bundle: Bundle, offer: Offer) -> None:
     lines = []
     for part in bundle.parts:
         if part.new_price:
@@ -117,15 +117,15 @@ def send_bundle(webhook_url: str, user_id: str, bundle: Bundle, offer: Offer) ->
     if offer.image:
         embed["thumbnail"] = {"url": offer.image}
     names = " + ".join(part.name for part in bundle.parts)
-    post(webhook_url, user_id, f"**{names}**\n## {bundle_headline(bundle, offer)}\n{offer.url}", embed)
+    post(webhook_url, f"**{names}**\n## {bundle_headline(bundle, offer)}\n{offer.url}", embed)
 
 
-def post(webhook_url: str, user_id: str, text: str, embed: dict) -> None:
-    mention = f"<@{user_id}> " if user_id else ""
+def post(webhook_url: str, text: str, embed: dict) -> None:
+    # @everyone powiadamia cały kanał - webhook musi mieć uprawnienie „Wspominanie @everyone”, inaczej to zwykły tekst
     payload = {
-        "content": mention + text,
+        "content": "@everyone " + text,
         "embeds": [embed],
-        "allowed_mentions": {"users": [user_id] if user_id else []},
+        "allowed_mentions": {"parse": ["everyone"]},
     }
     for _ in range(5):
         resp = requests.post(webhook_url, json=payload, timeout=30)

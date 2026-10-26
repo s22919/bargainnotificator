@@ -6,3 +6,4 @@ widziane.json
 .venv/
 __pycache__/
 *.pyc
+widziane.json.bak

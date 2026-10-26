@@ -1,6 +1,6 @@
 # Instanotificator
 
-Co jakiś czas sprawdza nowe oferty na **OLX**, **Allegro Lokalnie** i (opcjonalnie) **eBay** z całej Europy z dostawą do Polski. Jeśli pojawi się oferta tańsza niż nowa sztuka w sklepie (albo, dla modeli wycofanych, w Twoich widełkach cenowych), wysyła powiadomienie na Discorda z oznaczeniem Ciebie i linkiem do oferty. Powiadomienie pokazuje dużą czcionką, o ile taniej wystawiono przedmiot, a Ty sam oceniasz, czy warto go kupić.
+Co jakiś czas sprawdza nowe oferty na **OLX**, **Allegro Lokalnie** i (opcjonalnie) **eBay** z całej Europy z dostawą do Polski. Jeśli pojawi się oferta tańsza niż nowa sztuka w sklepie (albo, dla modeli wycofanych, w Twoich widełkach cenowych), wysyła powiadomienie na Discorda z oznaczeniem **@everyone** i linkiem do oferty. Powiadomienie pokazuje dużą czcionką, o ile taniej wystawiono przedmiot, a Ty sam oceniasz, czy warto go kupić.
 
 Potrzebny jest Python 3.10 lub nowszy (Windows).
 
@@ -10,7 +10,7 @@ Potrzebny jest Python 3.10 lub nowszy (Windows).
 2. Uruchom `start.bat`. Za pierwszym razem utworzy plik `config.ini` i otworzy go w Notatniku.
 3. W `config.ini` wpisz:
    - `webhook_url`: na swoim serwerze Discord wejdź w **Ustawienia kanału → Integracje → Webhooki → Nowy webhook → Kopiuj URL webhooka**.
-   - `user_id`: w Discordzie włącz **Ustawienia → Zaawansowane → Tryb dewelopera**, potem kliknij prawym przyciskiem na swój nick i wybierz **Kopiuj ID użytkownika**.
+   - żeby @everyone faktycznie powiadamiało, webhook musi mieć na kanale uprawnienie **„Wspominanie @everyone, @here i wszystkich ról”** (**Ustawienia kanału → Uprawnienia**). Bez niego na Discordzie pojawi się tylko zwykły tekst „@everyone”.
 4. Uzupełnij pliki w folderze `kategorie/`.
 5. Uruchom `start.bat` jeszcze raz. Program działa, dopóki nie zamkniesz okna (albo nie naciśniesz Ctrl+C).
 
@@ -52,7 +52,7 @@ Zmiany są wczytywane przy każdym sprawdzeniu, więc nie trzeba restartować pr
 | `cena_min`, `cena_max` | widełki cenowe w zł. Skrypt cen ustawia `cena_min` = 25% szacowanej ceny (odcina pudełka, licytacje od 1 zł i fałszywe ceny; `minimalna_cena_procent` w `config.ini`) i `cena_max`: **cena nowej sztuki w sklepie** (powiadomienie o każdej tańszej ofercie), a dla modeli wycofanych szacowana − 30% |
 | `wymagane_slowa` | słowa po przecinku. Tytuł musi zawierać **wszystkie** (dla kart: producent + model) |
 | `wykluczone_slowa` | słowa po przecinku. Tytuł z **którymkolwiek** z nich jest pomijany |
-| `cena_nowego`, `zrodlo_ceny_nowego` | najtańsza nowa sztuka w sklepie i nazwa sklepu (puste = model wycofany). Pochodzi z `kategorie_test`, odświeża ją `aktualizuj_ceny_test.bat` |
+| `cena_nowego`, `zrodlo_ceny_nowego` | najtańsza nowa sztuka w sklepie i nazwa sklepu (puste = model wycofany). Pochodzi z `kategorie_test`, odświeża ją `aktualizuj_ceny_test.bat`. Cena ponad 3 razy wyższa niż `szacowana_cena` jest odrzucana jako niewiarygodna (zestaw kilku sztuk, złe dopasowanie w sklepie, resztki po absurdalnej cenie) - wtedy `zrodlo_ceny_nowego` = „odrzucona: …”, a przedmiot liczy się jak wycofany |
 | `szacowana_cena` | ile przedmiot jest wart jako używany (za tyle go sprzedasz) |
 | `marza` | (szacowana_cena − cena_max) / szacowana_cena, czyli jaką część ceny sprzedaży zarobisz przy zakupie za cenę maksymalną (ujemna = przy cenie maksymalnej stracisz) |
 
@@ -160,7 +160,7 @@ Nie schodź z `co_ile_sekund_kolejna_kategoria` poniżej 15.
 
 - `folder_kategorii`: `kategorie` (domyślny) albo `kategorie_test`.
 - `co_ile_sekund_kolejna_kategoria`: co ile sekund sprawdzać kolejną kategorię (domyślnie 30).
-- `powiadamiaj_o_istniejacych_na_starcie`: `nie` oznacza, że przy pierwszym sprawdzeniu przedmiotu program tylko zapamiętuje obecne oferty. `tak` oznacza, że wysyła powiadomienia o wszystkich pasujących.
+- `powiadamiaj_o_istniejacych_na_starcie`: `nie` oznacza, że przy pierwszym sprawdzeniu program powiadamia o ofertach z OLX i eBay dodanych w ciągu ostatnich 2 godzin (`olx_max_wiek_oferty_minut`), a na Allegro Lokalnie (bez daty dodania) tylko zapamiętuje obecne oferty. `tak` oznacza, że na Allegro Lokalnie wysyła powiadomienia o wszystkich pasujących z pierwszej strony.
 - `olx_max_wiek_oferty_minut`: OLX wypycha odświeżone i promowane stare ogłoszenia na górę listy. Oferty dodane wcześniej niż tyle minut temu są pomijane (domyślnie 120, czyli 2 godziny).
 - `[ceny] docelowa_marza_procent`: o ile procent `cena_max` ma być niższa od szacowanej (domyślnie 30).
 - `[ceny] strony_ogloszen`: ile stron ogłoszeń na serwis brać do mediany.

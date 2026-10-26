@@ -111,8 +111,9 @@ def parse_price(cell: str) -> float | None:
 
 
 def shop_price(row: dict) -> float | None:
-    """Cena nowej sztuki w sklepie. Przy modelach wycofanych cena_nowego to cena z premiery - wtedy None."""
-    if not row.get("zrodlo_ceny_nowego") or row["zrodlo_ceny_nowego"].startswith("premiera"):
+    """Cena nowej sztuki w sklepie. Przy modelach wycofanych cena_nowego to cena z premiery, a przy cenie
+    odrzuconej jako niewiarygodna (aktualizuj_ceny, „odrzucona: …”) - wtedy None."""
+    if not row.get("zrodlo_ceny_nowego") or row["zrodlo_ceny_nowego"].startswith(("premiera", "odrzucona")):
         return None
     try:
         return parse_price(row.get("cena_nowego", ""))

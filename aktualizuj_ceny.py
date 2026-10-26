@@ -10,6 +10,7 @@ Dodatkowo: --kategoria gpu (tylko jedna kategoria), --folder NAZWA (inny folder)
 """
 import argparse
 import configparser
+import re
 import statistics
 import sys
 import threading
@@ -75,6 +76,18 @@ def load_settings() -> dict:
     }
 
 
+MAX_NEW_TO_USED = 3
+REJECTED = re.compile(r"^odrzucona: (.*) \(ponad \d+x używanej\)$")
+
+
+def raw_shop_price(row: dict) -> tuple[float, str] | None:
+    """Cena ze sklepu i nazwa sklepu, także gdy w tym folderze została odrzucona (porównanie z inną ceną używanej)."""
+    source = row.get("zrodlo_ceny_nowego", "")
+    rejected = REJECTED.match(source)
+    source = rejected.group(1) if rejected else source
+    return (price, source) if (price := shop_price({**row, "zrodlo_ceny_nowego": source})) else None
+
+
 def round_price(price: float) -> int:
     step = 10 if price >= 200 else 5
     return int(round(price / step) * step)
@@ -87,6 +100,11 @@ def apply_estimate(row: dict, estimate: float, target_margin: float, min_share: 
     row["szacowana_cena"] = str(round_price(estimate))
     row["cena_min"] = str(round_price(estimate * min_share))
     new_price = shop_price(row)
+    # cena „nowego” kilka razy wyższa niż używanego to zwykle zestaw kilku sztuk, złe dopasowanie w sklepie
+    # albo resztki po absurdalnej cenie - wtedy przedmiot liczymy jak wycofany
+    if new_price and new_price > MAX_NEW_TO_USED * estimate:
+        row["zrodlo_ceny_nowego"] = f"odrzucona: {row['zrodlo_ceny_nowego']} (ponad {MAX_NEW_TO_USED}x używanej)"
+        new_price = None
     row["cena_max"] = str(int(new_price) if new_price else round_price(estimate * (1 - target_margin)))
     update_margin(row)
 
@@ -317,9 +335,9 @@ def main() -> None:
                 info = row.get("zrodlo_ceny_nowego", "")
             else:
                 # cena nowej sztuki ze sklepu - z folderu kategorie_test (tam pobiera ją aktualizuj_ceny_test)
-                test_row = test_rows.get(name, {})
-                row["cena_nowego"] = str(int(shop_price(test_row))) if shop_price(test_row) else ""
-                row["zrodlo_ceny_nowego"] = test_row.get("zrodlo_ceny_nowego", "") if row["cena_nowego"] else ""
+                # (surowa cena ze sklepu - czy jest wiarygodna, sprawdza apply_estimate względem ceny z ogłoszeń)
+                shop = raw_shop_price(test_rows.get(name, {}))
+                row["cena_nowego"], row["zrodlo_ceny_nowego"] = (str(int(shop[0])), shop[1]) if shop else ("", "")
                 estimate, count = used.estimate(searches)
                 info = f"ogłoszenia ({count})"
                 # za mało ogłoszeń tej wersji: najpierw cały model (GPU), potem wzór z kategorie_test

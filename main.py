@@ -37,7 +37,6 @@ def load_config() -> dict:
     cfg.read(CONFIG_PATH, encoding="utf-8")
     return {
         "webhook_url": cfg.get("discord", "webhook_url", fallback="").strip(),
-        "user_id": cfg.get("discord", "user_id", fallback="").strip(),
         "categories_dir": cfg.get("sprawdzanie", "folder_kategorii", fallback="kategorie").strip() or "kategorie",
         "interval": cfg.getfloat("sprawdzanie", "co_ile_sekund_kolejna_kategoria", fallback=30),
         "night_from": cfg.getint("sprawdzanie", "tryb_nocny_od", fallback=1),
@@ -141,7 +140,7 @@ def notify_bundle(bundle: Bundle, offer, site: str, seen: dict[str, list[str]], 
     names = " + ".join(p.name for p in bundle.parts)
     line = (f"  {bundle.kind.upper()} {names}: {offer.title} | {discord_webhook.format_price(offer.price)}"
             f" ({discord_webhook.bundle_headline(bundle, offer)}) | {offer.url}")
-    if not notify(config, line, lambda: discord_webhook.send_bundle(config["webhook_url"], config["user_id"], bundle, offer)):
+    if not notify(config, line, lambda: discord_webhook.send_bundle(config["webhook_url"], bundle, offer)):
         return False
     bundle_sent(site, offer.id, seen, mark=True)
     return True
@@ -166,7 +165,9 @@ def check_group(key: str, searches: list[Search], seen: dict[str, list[str]], co
     now = datetime.now(timezone.utc)
     failed = set()
     for offer in new_offers:
-        if first_time and not config["notify_existing"]:
+        # pierwsze sprawdzenie: OLX i eBay podają datę dodania, więc powiadamiamy o ofertach z ostatnich 2 h
+        # (filtr niżej); Allegro Lokalnie daty nie podaje - tam tylko zapamiętujemy obecne oferty
+        if first_time and not config["notify_existing"] and offer.created is None:
             continue
         # OLX wypycha odświeżone i promowane stare ogłoszenia na górę - pomijamy je po dacie dodania (eBay tak samo)
         if offer.site in (OLX, EBAY) and offer.created and now - offer.created > config["olx_max_age"]:
@@ -187,7 +188,7 @@ def check_group(key: str, searches: list[Search], seen: dict[str, list[str]], co
                 continue
             line = (f"  NOWA [{search.category}] {search.name}: {offer.title} | {discord_webhook.format_price(offer.price)}"
                     f" ({discord_webhook.headline(search, offer)}) | {offer.url}")
-            if not notify(config, line, lambda: discord_webhook.send(config["webhook_url"], config["user_id"], search, offer)):
+            if not notify(config, line, lambda: discord_webhook.send(config["webhook_url"], search, offer)):
                 failed.add(offer.id)
 
     # najnowsze na początku, żeby przycinanie usuwało najstarsze
