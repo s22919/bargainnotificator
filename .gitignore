@@ -7,3 +7,12 @@ widziane.json
 __pycache__/
 *.pyc
 widziane.json.bak
+# zbierane przez bota w trakcie pracy
+historia_cen.csv
+ceny_z_ofert.csv
+brakujace.json
+raport_brakujacych.txt
+stan_ebay.json
+bot.log*
+*.tmp
+*.zepsuty

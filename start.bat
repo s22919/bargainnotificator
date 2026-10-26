@@ -5,7 +5,7 @@ title Instanotificator
 
 if not exist "config.ini" (
     copy "config.example.ini" "config.ini" >nul
-    echo Utworzono config.ini - wpisz w nim swoj webhook i ID z Discorda, potem uruchom ponownie.
+    echo Utworzono config.ini - wpisz w nim link webhooka z Discorda, potem uruchom ponownie.
     notepad config.ini
     pause
     exit /b

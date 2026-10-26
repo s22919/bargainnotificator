@@ -1,13 +1,20 @@
 """Pobieranie listy ofert z OLX i Allegro Lokalnie."""
+import html as html_lib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import quote, urlencode, urlparse, parse_qsl, urlunparse
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, SoupStrainer
 
 import http_client
+
+try:  # lxml czyta strony kilka razy szybciej niż wbudowany parser (wbudowany działa, gdy lxml brak)
+    import lxml  # noqa: F401
+    HTML_PARSER = "lxml"
+except ImportError:
+    HTML_PARSER = "html.parser"
 
 OLX = "olx"
 ALLEGRO = "allegro"
@@ -25,12 +32,21 @@ class Offer:
     title: str
     url: str
     price: float | None
-    created: datetime | None = None  # tylko OLX podaje datę dodania
+    created: datetime | None = None  # OLX i eBay podają datę dodania
     location: str = ""
     image: str = ""
     condition: str = ""
     original_price: str = ""  # eBay: cena w obcej walucie i wysyłka, przed przeliczeniem na zł
     description: str = ""  # opis ogłoszenia (tylko OLX podaje go na liście ofert)
+    seller: str = ""  # identyfikator sprzedawcy (OLX, eBay) - do wykrywania serii identycznych ofert
+    seller_since: datetime | None = None  # OLX: od kiedy sprzedawca ma konto
+    business: bool = False  # OLX: sprzedaje firma
+    negotiable: bool = False  # cena do negocjacji
+    delivery: bool = False  # OLX: można kupić z Przesyłką OLX
+    delivery_price: float | None = None  # OLX: najtańsza dostawa w Przesyłce OLX
+    auction: bool = False  # Allegro Lokalnie: licytacja - cena może jeszcze wzrosnąć
+    seller_rating: str = ""  # eBay: odsetek pozytywnych ocen sprzedawcy i ich liczba
+    params: dict = field(default_factory=dict)  # OLX: parametry ogłoszenia (pojemność, typ pamięci, ...)
 
 
 def site_from_url(url: str) -> str | None:
@@ -135,7 +151,7 @@ def fetch_skapiec(query: str) -> list[ShopProduct]:
     """Najniższe ceny nowych produktów z porównywarki skapiec.pl (zbiera oferty wielu sklepów, m.in. x-kom).
     Kategoria to numer kategorii Skąpca (np. 14 = karty graficzne)."""
     resp = http_client.get("https://www.skapiec.pl/szukaj", params={"query": query})
-    soup = BeautifulSoup(resp.text, "html.parser")
+    soup = BeautifulSoup(resp.text, HTML_PARSER)
     products = []
     for script in soup.find_all("script", type="application/ld+json"):
         try:
@@ -161,7 +177,7 @@ def fetch_skapiec(query: str) -> list[ShopProduct]:
 def fetch_morele(query: str) -> list[ShopProduct]:
     """Produkty nowe z wyszukiwarki morele.net (pierwsza strona wyników)."""
     resp = http_client.get("https://www.morele.net/wyszukiwarka/", params={"q": query})
-    soup = BeautifulSoup(resp.text, "html.parser")
+    soup = BeautifulSoup(resp.text, HTML_PARSER)
     products = []
     for card in soup.select('[data-testid="product-card"][data-product-price]'):
         try:
@@ -176,6 +192,24 @@ def fetch_morele(query: str) -> list[ShopProduct]:
     return products
 
 
+def _plain_text(html: str) -> str:
+    """Opis z HTML: nowe linie zostają (linie specyfikacji komputera), znaczniki i encje znikają."""
+    text = re.sub(r"<br\s*/?>|<p[^>]*>|</p>|</li>|</div>", "\n", html, flags=re.I)
+    return html_lib.unescape(re.sub(r"<[^>]+>", " ", text))
+
+
+def _param_value(value) -> str:
+    """Wartość parametru OLX jako tekst (parametry wielokrotnego wyboru są listą)."""
+    return ",".join(map(str, value)) if isinstance(value, list) else str(value or "")
+
+
+def _date(value: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
 def _parse_olx(html: str) -> list[Offer]:
     marker = "window.__PRERENDERED_STATE__"
     start = html.find(marker)
@@ -184,25 +218,35 @@ def _parse_olx(html: str) -> list[Offer]:
     raw_js = html[start + len(marker):].split("=", 1)[1].lstrip()
     # stan jest zapisany jako string JSON zawierający JSON
     raw, _ = json.JSONDecoder().raw_decode(raw_js)
-    state = json.loads(raw)
+    page = json.loads(raw)
 
     offers = []
-    for ad in state["listing"]["listing"]["ads"]:
+    for ad in page["listing"]["listing"]["ads"]:
         regular = (ad.get("price") or {}).get("regularPrice") or {}
         city = ((ad.get("location") or {}).get("cityName")) or ""
         photos = ad.get("photos") or []
-        state = next((p.get("normalizedValue") for p in ad.get("params") or [] if p.get("key") == "state"), "")
+        params = {p["key"]: _param_value(p.get("normalizedValue")) for p in ad.get("params") or [] if p.get("key")}
+        user = ad.get("user") or {}
+        delivery = bool(((ad.get("delivery") or {}).get("rock") or {}).get("active"))
+        cents = (((ad.get("payAndShip") or {}).get("deliveryPrice") or {}).get("baseAmount") or {}).get("cents")
         offers.append(Offer(
             id=str(ad["id"]),
             site=OLX,
             title=ad["title"],
             url=ad["url"],
             price=regular.get("value"),
-            created=datetime.fromisoformat(ad["createdTime"]) if ad.get("createdTime") else None,
+            created=_date(ad.get("createdTime")),
             location=city,
             image=photos[0] if photos else "",
-            condition=state if state in (NEW, USED, DAMAGED) else "",
-            description=re.sub(r"<[^>]+>", " ", ad.get("description") or ""),
+            condition=params.get("state") if params.get("state") in (NEW, USED, DAMAGED) else "",
+            description=_plain_text(ad.get("description") or ""),
+            seller=str(user.get("id") or ""),
+            seller_since=_date(user.get("created")),
+            business=bool(ad.get("isBusiness")),
+            negotiable=bool(regular.get("negotiable")),
+            delivery=delivery,
+            delivery_price=cents / 100 if delivery and cents else None,
+            params=params,
         ))
     return offers
 
@@ -233,7 +277,8 @@ def _digits(text: str) -> str:
 
 
 def _parse_allegro(html: str) -> list[Offer]:
-    soup = BeautifulSoup(html, "html.parser")
+    # tylko karty ofert i dane schema.org - reszty strony nie budujemy (szybciej)
+    soup = BeautifulSoup(html, HTML_PARSER, parse_only=SoupStrainer(["a", "script"]))
     conditions = _allegro_conditions(soup)
     offers = []
     for card in soup.select("a.mlc-card.mlc-itembox"):
@@ -250,6 +295,7 @@ def _parse_allegro(html: str) -> list[Offer]:
                 price = float(dollars) + (int(cents) / 100 if cents else 0)
         location_el = card.select_one(".mlc-itembox__location")
         img_el = card.select_one(".mlc-itembox__image img")
+        offer_type = card.select_one(".mlc-itembox__offer-type")
         offers.append(Offer(
             id=offer_id,
             site=ALLEGRO,
@@ -259,5 +305,8 @@ def _parse_allegro(html: str) -> list[Offer]:
             location=location_el.get_text(" ", strip=True) if location_el else "",
             image=img_el.get("src", "") if img_el else "",
             condition=conditions.get(urlparse(card["href"]).path, ""),
+            negotiable=card.select_one(".ml-negotiation-etiquette") is not None,
+            # typy ofert: buy_now (kup teraz), bidding (licytacja), classified (ogłoszenie)
+            auction=bool(offer_type and "mlc-itembox__offer-type--bidding" in offer_type.get("class", [])),
         ))
     return offers

@@ -1,4 +1,4 @@
-"""Aktualizuje kolumny szacowana_cena, cena_max i marza w plikach kategorii.
+"""Aktualizuje kolumny szacowana_cena, cena_min, cena_max i marza w plikach kategorii.
 
 Tryby:
   python aktualizuj_ceny.py              mediana cen z obecnych ogłoszeń OLX + Allegro Lokalnie (folder kategorie)
@@ -6,7 +6,11 @@ Tryby:
   python aktualizuj_ceny.py --marza      tylko przelicza marżę z obecnych szacowana_cena i cena_max
 
 Dodatkowo: --kategoria gpu (tylko jedna kategoria), --folder NAZWA (inny folder),
---serwis olx (mediana tylko z jednego serwisu, np. gdy Allegro Lokalnie blokuje).
+--serwis olx (mediana tylko z jednego serwisu, np. gdy Allegro Lokalnie blokuje),
+--tylko-nowe (tylko wiersze bez szacowanej ceny, np. świeżo dopisane modele),
+--ceny-nowych (po aktualizuj_ceny_test: tylko przepisuje ceny nowych sztuk do folderu kategorie i liczy progi).
+
+Bot w trakcie pracy sam uczy się cen z ofert (ceny.py) - ten skrypt daje ceny startowe.
 """
 import argparse
 import configparser
@@ -18,9 +22,12 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import ceny
 import http_client
-from items import Search, normalize, parse_price, read_rows, searches_for_row, shop_price, words, write_rows
-from scrapers import ALLEGRO, OLX, Offer, ShopProduct, fetch_morele, fetch_offers, fetch_skapiec, page_url
+from ceny import round_price
+from items import (Search, normalize, parse_price, read_rows, row_store_price, searches_for_row, shop_price, words,
+                   write_rows)
+from scrapers import ALLEGRO, DAMAGED, NEW, OLX, Offer, ShopProduct, fetch_morele, fetch_offers, fetch_skapiec, page_url
 
 BASE_DIR = Path(__file__).parent
 MIN_SAMPLES = 3
@@ -76,36 +83,22 @@ def load_settings() -> dict:
     }
 
 
-MAX_NEW_TO_USED = 3
-REJECTED = re.compile(r"^odrzucona: (.*) \(ponad \d+x używanej\)$")
-
-
-def raw_shop_price(row: dict) -> tuple[float, str] | None:
-    """Cena ze sklepu i nazwa sklepu, także gdy w tym folderze została odrzucona (porównanie z inną ceną używanej)."""
-    source = row.get("zrodlo_ceny_nowego", "")
-    rejected = REJECTED.match(source)
-    source = rejected.group(1) if rejected else source
-    return (price, source) if (price := shop_price({**row, "zrodlo_ceny_nowego": source})) else None
-
-
-def round_price(price: float) -> int:
-    step = 10 if price >= 200 else 5
-    return int(round(price / step) * step)
-
-
-def apply_estimate(row: dict, estimate: float, target_margin: float, min_share: float) -> None:
-    """Model w sklepach: powiadomienie o każdej ofercie tańszej od nowej sztuki.
-    Model wycofany: cena_max = szacowana cena używanego minus docelowa marża.
-    cena_min odcina śmieci: pudełka, licytacje od 1 zł, fałszywe ceny."""
+def apply_estimate(row: dict, estimate: float, count: int = 0) -> None:
+    """Ceny wiersza według tych samych zasad, których używa bot (ceny.price_rules): model w sklepach -
+    powiadomienie o każdej ofercie tańszej od nowej sztuki; cena sklepu ponad 3× wyższa od typowej używanej
+    albo niższa od niej (przy min. 5 ogłoszeniach) nie jest progiem - wtedy jak przy modelu wycofanym
+    cena_max = typowa używana minus docelowa marża. cena_min odcina śmieci: pudełka, licytacje od 1 zł."""
     row["szacowana_cena"] = str(round_price(estimate))
-    row["cena_min"] = str(round_price(estimate * min_share))
-    new_price = shop_price(row)
-    # cena „nowego” kilka razy wyższa niż używanego to zwykle zestaw kilku sztuk, złe dopasowanie w sklepie
-    # albo resztki po absurdalnej cenie - wtedy przedmiot liczymy jak wycofany
-    if new_price and new_price > MAX_NEW_TO_USED * estimate:
-        row["zrodlo_ceny_nowego"] = f"odrzucona: {row['zrodlo_ceny_nowego']} (ponad {MAX_NEW_TO_USED}x używanej)"
-        new_price = None
-    row["cena_max"] = str(int(new_price) if new_price else round_price(estimate * (1 - target_margin)))
+    store = row_store_price(row)
+    price_min, price_max, new, note = ceny.price_rules(estimate, store[0] if store else None, count)
+    row["cena_min"] = str(price_min)
+    row["cena_max"] = str(int(price_max))
+    if store and new:
+        row["zrodlo_ceny_nowego"] = store[1]
+    elif store and store[0] > estimate:
+        row["zrodlo_ceny_nowego"] = f"odrzucona: {store[1]} (ponad {ceny.MAX_NEW_TO_USED}x używanej)"
+    elif store:
+        row["zrodlo_ceny_nowego"] = f"podejrzana: {store[1]} (niższa niż używany)"
     update_margin(row)
 
 
@@ -119,7 +112,7 @@ def update_margin(row: dict) -> None:
 
 
 class UsedPrices:
-    """Mediana cen z ogłoszeń. Strony są zapamiętywane, bo wersje jednej karty mają to samo wyszukiwanie."""
+    """Mediana cen z ogłoszeń. Strony są zapamiętywane, bo wersje jednego modelu mają to samo wyszukiwanie."""
 
     def __init__(self, pages: int):
         self.pages = pages
@@ -163,10 +156,12 @@ class UsedPrices:
         return self.cache[search.url]
 
     def estimate(self, searches: list[Search]) -> tuple[float | None, int]:
+        """Mediana cen używanych (bez nowych ze sklepów i uszkodzonych) ofert, które opisują ten przedmiot -
+        tak samo jak w bocie: słowa z tytułu, pojemność zestawów RAM, parametry z OLX."""
         prices = {}
         for search in searches:
             for offer in self.offers(search):
-                if offer.price and search.title_ok(offer.title):
+                if offer.price and offer.condition not in (DAMAGED, NEW) and search.describes(offer):
                     prices[offer.id] = offer.price
         samples = list(prices.values())
         if len(samples) < MIN_SAMPLES:
@@ -187,6 +182,7 @@ class FormulaPrices:
 
     def __init__(self, formulas_path: Path):
         self.cache: dict[tuple[str, str], list[ShopProduct]] = {}  # (źródło, zapytanie) -> produkty
+        self.failed: set[tuple[str, str]] = set()  # zapytania, na które sklep nie odpowiedział (np. blokada)
         self.formulas = configparser.ConfigParser()
         self.formulas.read(formulas_path, encoding="utf-8")
 
@@ -201,9 +197,11 @@ class FormulaPrices:
             # zablokowane źródło pomijamy - cenę da drugie źródło
             print(f"    {e} - pomijam „{query}”")
             self.cache[(source, query)] = []
+            self.failed.add((source, query))
         except Exception as e:
             print(f"    błąd {source} („{query}”): {e}")
             self.cache[(source, query)] = []
+            self.failed.add((source, query))
 
     def prefetch(self, queries: list[str]) -> None:
         """Pobiera ceny ze wszystkich sklepów naraz - każdy sklep w osobnym wątku, z własnym limitem tempa."""
@@ -249,6 +247,10 @@ class FormulaPrices:
         # leżące jeszcze w sklepach bywają mocno zawyżone
         candidates = []
         shop = self.new_price(category, row, search)
+        kept = False
+        if not shop and any((source, self.query(row)) in self.failed for source, _, _ in SHOP_SOURCES):
+            # sklep zablokował zapytania albo nie odpowiedział - zostaje poprzednia cena (z datą jej sprawdzenia)
+            shop, kept = row_store_price(row), True
         shop_price = shop[0] if shop else None
         if shop:
             candidates.append(shop)
@@ -263,7 +265,16 @@ class FormulaPrices:
         # zrodlo_ceny_nowego mówi, skąd jest cena_nowego: sklep albo premiera (model wycofany)
         row["cena_nowego"] = str(round_price(shop_price or launch_price))
         row["zrodlo_ceny_nowego"] = shop[1] if shop else f"premiera {int(year)}" if year else "premiera"
+        if not kept:
+            row["data_ceny_nowego"] = date.today().isoformat() if shop else ""
         return min(candidates)[0] * (1 - drop_start)
+
+
+def ensure_columns(headers: list[str], columns: list[str], before: str) -> None:
+    """Dopisuje brakujące kolumny przed kolumną `before` (albo na końcu)."""
+    for column in columns:
+        if column not in headers:
+            headers.insert(headers.index(before) if before in headers else len(headers), column)
 
 
 def main() -> None:
@@ -274,13 +285,20 @@ def main() -> None:
     parser.add_argument("--kategoria", help="tylko ta kategoria (nazwa pliku bez .csv)")
     parser.add_argument("--folder", help="folder kategorii")
     parser.add_argument("--serwis", choices=["olx", "allegro"], help="mediana tylko z ogłoszeń tego serwisu")
+    parser.add_argument("--tylko-nowe", action="store_true", help="tylko wiersze bez szacowanej ceny")
+    parser.add_argument("--ceny-nowych", action="store_true",
+                        help="tylko przepisz ceny nowych sztuk z kategorie_test i przelicz progi (bez pobierania ogłoszeń)")
     args = parser.parse_args()
 
     settings = load_settings()
+    ceny.settings.update(min_share=settings["min_share"], margin=settings["target_margin"])
     folder = BASE_DIR / (args.folder or ("kategorie_test" if args.test else "kategorie"))
     paths = sorted(folder.glob(f"{args.kategoria or '*'}.csv"))
     if not paths:
         print(f"Brak plików CSV w {folder}")
+        return
+    if args.ceny_nowych:
+        copy_shop_prices(paths)
         return
 
     http_client.settings.update(
@@ -291,14 +309,17 @@ def main() -> None:
     used = UsedPrices(settings["pages"])
     formula = FormulaPrices(BASE_DIR / "wzory_test.ini")
 
+    def selected(row: dict) -> bool:
+        return not args.tylko_nowe or not row.get("szacowana_cena")
+
     if args.test:
-        formula.prefetch([FormulaPrices.query(row) for path in paths for row in read_rows(path)[1]])
+        formula.prefetch([FormulaPrices.query(row) for path in paths for row in read_rows(path)[1] if selected(row)])
     elif not args.marza:
         to_fetch = []
         for path in paths:
             for row in read_rows(path)[1]:
                 try:
-                    to_fetch += row_searches(path.stem, row, args.serwis)
+                    to_fetch += row_searches(path.stem, row, args.serwis) if selected(row) else []
                 except ValueError:
                     pass
         used.prefetch(to_fetch)
@@ -307,20 +328,26 @@ def main() -> None:
         category = path.stem
         headers, rows = read_rows(path)
         print(f"== {category} ({len(rows)} przedmiotów)")
-        if not args.test and not args.marza:
-            for column in ("cena_nowego", "zrodlo_ceny_nowego", "zrodlo_szacunku"):
-                if column not in headers:
-                    headers.insert(headers.index("szacowana_cena") if "szacowana_cena" in headers else len(headers), column)
-            subcategory_prices = subcategory_estimates(category, rows, used, args.serwis)
+        if args.test:
+            ensure_columns(headers, ["data_ceny_nowego"], "szacowana_cena")
+        elif not args.marza:
+            ensure_columns(headers, ["cena_nowego", "zrodlo_ceny_nowego", "data_ceny_nowego", "zrodlo_szacunku"],
+                           "szacowana_cena")
             test_rows = test_folder_rows(path.name)
-            formula_prices = test_folder_prices(test_rows)
-            factor = formula_calibration(category, rows, used, formula_prices, args.serwis)
-            print(f"  poprawka wzoru względem ogłoszeń: × {factor:.2f}")
+            for row in rows:
+                if selected(row):
+                    copy_shop_price(row, test_rows.get(row.get("nazwa", ""), {}))
+            estimates = own_estimates(category, rows, used, args.serwis, selected)
+            fallback = Fallbacks(category, rows, estimates, used, args.serwis)
+            retention = f", używany typowo {fallback.retention:.0%} ceny nowego" if fallback.retention else ""
+            print(f"  wiersze z ceną z ogłoszeń: {len(estimates)}{retention}")
 
         for row in rows:
             name = row.get("nazwa") or row.get("szukaj", "")
             if args.marza:
                 update_margin(row)
+                continue
+            if not selected(row):
                 continue
             try:
                 searches = row_searches(category, row, args.serwis)
@@ -330,29 +357,22 @@ def main() -> None:
             if not searches:
                 continue
 
+            count = 0
             if args.test:
                 estimate = formula.estimate(category, row, searches[0])
                 info = row.get("zrodlo_ceny_nowego", "")
             else:
-                # cena nowej sztuki ze sklepu - z folderu kategorie_test (tam pobiera ją aktualizuj_ceny_test)
-                # (surowa cena ze sklepu - czy jest wiarygodna, sprawdza apply_estimate względem ceny z ogłoszeń)
-                shop = raw_shop_price(test_rows.get(name, {}))
-                row["cena_nowego"], row["zrodlo_ceny_nowego"] = (str(int(shop[0])), shop[1]) if shop else ("", "")
-                estimate, count = used.estimate(searches)
+                estimate, count = estimates.get(name, (None, 0))
                 info = f"ogłoszenia ({count})"
-                # za mało ogłoszeń tej wersji: najpierw cały model (GPU), potem wzór z kategorie_test
-                if estimate is None and row.get("podkategoria") in subcategory_prices:
-                    estimate, count = subcategory_prices[row["podkategoria"]]
-                    info = f"ogłoszenia modelu {row['podkategoria']} ({count})"
-                if estimate is None and formula_prices.get(name):
-                    estimate, info = formula_prices[name] * factor, f"wzór × {factor:.2f} (kategorie_test)"
+                if estimate is None:
+                    estimate, info, count = fallback.estimate(row, searches[0])
                 if estimate is not None:
                     row["zrodlo_szacunku"] = info
 
             if estimate is None:
                 print(f"  {name}: za mało danych ({info or 'brak ceny nowego i premierowej'}) - bez zmian")
                 continue
-            apply_estimate(row, estimate, settings["target_margin"], settings["min_share"])
+            apply_estimate(row, estimate, count)
             print(f"  {name}: {row['szacowana_cena']} zł (max {row['cena_max']} zł, {info})")
         write_rows(path, headers, rows)
     print("Gotowe.")
@@ -363,15 +383,130 @@ def row_searches(category: str, row: dict, site: str | None = None) -> list[Sear
     return [s for s in searches_for_row(category, row) if s.site == site or site is None and s.site in (OLX, ALLEGRO)]
 
 
-def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices, site: str | None = None) -> dict[str, tuple[float, int]]:
-    """Mediana dla całej podkategorii (np. wszystkie RTX 3060 niezależnie od producenta).
-    Wymagane słowa podkategorii = te, które mają wszystkie jej wiersze (bez nazwy producenta)."""
+def listing_count(row: dict) -> int:
+    """Z ilu ogłoszeń policzono szacowaną cenę („ogłoszenia (12)”, „ogłoszenia modelu RTX 3060 (24)”)."""
+    count = re.match(r"ogłoszenia (?:modelu .* )?\((\d+)\)$", row.get("zrodlo_szacunku", ""))
+    return int(count.group(1)) if count else 0
+
+
+def copy_shop_prices(paths: list[Path]) -> None:
+    """Po aktualizuj_ceny_test: nowe ceny ze sklepów do folderu kategorie i progi od nowa, bez pobierania ogłoszeń."""
+    for path in paths:
+        headers, rows = read_rows(path)
+        ensure_columns(headers, ["cena_nowego", "zrodlo_ceny_nowego", "data_ceny_nowego"], "szacowana_cena")
+        test_rows = test_folder_rows(path.name)
+        changed = 0
+        for row in rows:
+            before = row.get("cena_nowego", "")
+            copy_shop_price(row, test_rows.get(row.get("nazwa", ""), {}))
+            estimate = parse_price(row.get("szacowana_cena", "") or "")
+            if estimate:
+                apply_estimate(row, estimate, listing_count(row))
+            changed += row.get("cena_nowego", "") != before
+        write_rows(path, headers, rows)
+        print(f"== {path.stem}: zmieniona cena nowego w {changed} z {len(rows)} wierszy")
+
+
+def copy_shop_price(row: dict, test_row: dict) -> None:
+    """Cena nowej sztuki ze sklepu - z folderu kategorie_test (tam pobiera ją aktualizuj_ceny_test). Surowa,
+    także odrzucona - czy jest wiarygodna, sprawdza apply_estimate względem ceny z ogłoszeń."""
+    shop = row_store_price(test_row)
+    row["cena_nowego"], row["zrodlo_ceny_nowego"] = (str(int(shop[0])), shop[1]) if shop else ("", "")
+    row["data_ceny_nowego"] = test_row.get("data_ceny_nowego", "") if shop else ""
+
+
+def own_estimates(category: str, rows: list[dict], used: UsedPrices, site: str | None,
+                  selected) -> dict[str, tuple[float, int]]:
+    """Mediana z ogłoszeń dla wierszy do przeliczenia; pozostałe wiersze (przy --tylko-nowe) dają cenę z pliku,
+    jeśli była policzona z ogłoszeń - przydaje się do cen zapasowych dla nowych wierszy."""
+    result = {}
+    for row in rows:
+        name = row.get("nazwa") or row.get("szukaj", "")
+        if not selected(row):
+            source, price = row.get("zrodlo_szacunku", ""), parse_price(row.get("szacowana_cena", "") or "")
+            count = re.search(r"^ogłoszenia \((\d+)\)$", source)
+            if price and count:
+                result[name] = (price, int(count.group(1)))
+            continue
+        try:
+            searches = row_searches(category, row, site)
+        except ValueError:
+            continue
+        if searches:
+            estimate, count = used.estimate(searches)
+            if estimate is not None:
+                result[name] = (estimate, count)
+    return result
+
+
+class Fallbacks:
+    """Cena dla wiersza bez własnych ogłoszeń, po kolei: cały model (np. wszystkie RTX 3060 - podkategoria),
+    podobne przedmioty (RAM tego samego typu i pojemności, dysk tego samego rodzaju i pojemności; gdy brak -
+    cena za GB / TB), a na końcu cena nowego × typowy % wartości używanego w tej kategorii."""
+
+    def __init__(self, category: str, rows: list[dict], estimates: dict[str, tuple[float, int]], used: UsedPrices,
+                 site: str | None):
+        self.category = category
+        self.subcategory = subcategory_estimates(category, rows, used, site)
+        self.groups: dict[str, list[float]] = {}
+        self.per_unit: dict[str, list[float]] = {}
+        ratios = []
+        for row in rows:
+            name = row.get("nazwa") or row.get("szukaj", "")
+            if name not in estimates:
+                continue
+            price = estimates[name][0]
+            key, unit = self.keys(row)
+            if key:
+                self.groups.setdefault(key, []).append(price)
+            if unit:
+                self.per_unit.setdefault(unit[0], []).append(price / unit[1])
+            new = shop_price(row) or (row_store_price(row) or (None,))[0]
+            if new and 0.2 <= price / new <= 1.1:
+                ratios.append(price / new)
+        self.retention = statistics.median(ratios) if len(ratios) >= 5 else None
+
+    def keys(self, row: dict) -> tuple[str, tuple[str, float] | None]:
+        """(grupa podobnych, (rodzaj ceny jednostkowej, liczba GB/TB)) - np. („ram ddr4 16gb”, („ddr4”, 16))."""
+        search = Search(category=self.category, name=row.get("nazwa", ""), site="", url="", price_min=None, price_max=None)
+        key = ceny.group_key(search)
+        size = re.search(r"(?<![\d.])(\d+)\s*(gb|tb)", normalize(search.name))
+        if not key or not size:
+            return key, None
+        amount = int(size.group(1)) / (1000 if size.group(2) == "gb" and self.category == "dyski" else 1)
+        return key, (key.split()[1] if self.category == "ram" else key.split()[0], amount)
+
+    def estimate(self, row: dict, search: Search) -> tuple[float | None, str, int]:
+        model = row.get("podkategoria")
+        if model in self.subcategory:
+            estimate, count = self.subcategory[model]
+            return estimate, f"ogłoszenia modelu {model} ({count})", count
+        key, unit = self.keys(row)
+        if key and len(self.groups.get(key, [])) >= 2:
+            prices = self.groups[key]
+            return statistics.median(prices), f"podobne: {key} ({len(prices)} wierszy)", 0
+        if unit and len(self.per_unit.get(unit[0], [])) >= 3:
+            per = statistics.median(self.per_unit[unit[0]])
+            label = "zł/GB" if self.category == "ram" else "zł/TB"
+            return per * unit[1], f"cena za GB/TB ({unit[0]}: {per:.0f} {label})", 0
+        new = (row_store_price(row) or (None,))[0]
+        if new and self.retention:
+            return new * self.retention, f"cena nowego × {self.retention:.0%} (typowo w kategorii)", 0
+        return None, "", 0
+
+
+def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices,
+                          site: str | None = None) -> dict[str, tuple[float, int]]:
+    """Mediana dla całej podkategorii (np. wszystkie RTX 3060 niezależnie od wersji).
+    Wymagane słowa podkategorii = te, które mają wszystkie jej wiersze."""
     groups: dict[str, list[dict]] = {}
     for row in rows:
         if row.get("podkategoria"):
             groups.setdefault(row["podkategoria"], []).append(row)
     result = {}
     for subcategory, sub_rows in groups.items():
+        if len(sub_rows) < 2:  # jeden wiersz = to samo co jego własne ogłoszenia
+            continue
         try:
             searches = row_searches(category, sub_rows[0], site)
         except ValueError:
@@ -381,53 +516,21 @@ def subcategory_estimates(category: str, rows: list[dict], used: UsedPrices, sit
         common = set(searches[0].required)
         for row in sub_rows[1:]:
             common &= set(words(row.get("wymagane_slowa", "")))
-        model_searches = [replace(s, required=[w for w in s.required if w in common]) for s in searches]
+        excluded = set(searches[0].excluded)
+        for row in sub_rows[1:]:
+            excluded &= set(words(row.get("wykluczone_slowa", "")))
+        model_searches = [replace(s, required=[w for w in s.required if w in common], excluded=sorted(excluded))
+                          for s in searches]
         estimate, count = used.estimate(model_searches)
         if estimate is not None:
             result[subcategory] = (estimate, count)
     return result
 
 
-MIN_CALIBRATION_PAIRS = 5
-
-
-def formula_calibration(category: str, rows: list[dict], used: UsedPrices, formula_prices: dict[str, float],
-                        site: str | None = None) -> float:
-    """Ile razy ceny z ogłoszeń są wyższe od wzoru (mediana z przedmiotów, które mają obie ceny).
-    Wzór nie zna obecnych cen rynkowych (np. drożejącego RAM-u), więc braki uzupełniamy wzorem × ta poprawka."""
-    ratios = []
-    for row in rows:
-        formula_price = formula_prices.get(row.get("nazwa", ""))
-        if not formula_price:
-            continue
-        try:
-            searches = row_searches(category, row, site)
-        except ValueError:
-            continue
-        if searches:
-            estimate, _ = used.estimate(searches)
-            if estimate is not None:
-                ratios.append(estimate / formula_price)
-    return statistics.median(ratios) if len(ratios) >= MIN_CALIBRATION_PAIRS else 1.0
-
-
 def test_folder_rows(file_name: str) -> dict[str, dict]:
     """Wiersze z folderu kategorie_test, po nazwie przedmiotu."""
     path = BASE_DIR / "kategorie_test" / file_name
     return {row.get("nazwa", ""): row for row in read_rows(path)[1]} if path.exists() else {}
-
-
-def test_folder_prices(test_rows: dict[str, dict]) -> dict[str, float]:
-    """Szacowane ceny ze wzoru (folder kategorie_test), po nazwie przedmiotu."""
-    prices = {}
-    for row in test_rows.values():
-        try:
-            price = parse_price(row.get("szacowana_cena", ""))
-        except ValueError:
-            continue
-        if price:
-            prices[row.get("nazwa", "")] = price
-    return prices
 
 
 if __name__ == "__main__":
