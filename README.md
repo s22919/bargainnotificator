@@ -1,4 +1,4 @@
-# Instanotificator
+# Bargainnotificator
 
 Co chwilę sprawdza nowe oferty na **OLX**, **Allegro Lokalnie** i (opcjonalnie) **eBay** z całej Europy z dostawą do Polski. Jeśli pojawi się oferta tańsza niż nowa sztuka w sklepie (albo, gdy ceny nowego nie ma lub jest niepewna, tańsza niż typowa używana minus marża), wysyła powiadomienie na Discorda z linkiem do oferty. Powiadomienie pokazuje dużą czcionką, o ile taniej wystawiono przedmiot, a Ty sam oceniasz, czy warto go kupić. Dobre oferty (poniżej typowej ceny używanego) oznaczają **@everyone**, pozostałe przychodzą po cichu.
 

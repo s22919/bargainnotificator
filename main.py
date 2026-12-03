@@ -1,4 +1,4 @@
-"""Instanotificator - pilnuje nowych ofert na OLX, Allegro Lokalnie i eBay i powiadamia na Discordzie."""
+"""Bargainnotificator - pilnuje nowych ofert na OLX, Allegro Lokalnie i eBay i powiadamia na Discordzie."""
 import configparser
 import itertools
 import logging
@@ -36,7 +36,7 @@ SERIES_KEY = "serie"
 ALERT_AFTER = timedelta(minutes=15)
 
 _seen_lock = threading.Lock()
-logger = logging.getLogger("instanotificator")
+logger = logging.getLogger("bargainnotificator")
 
 
 def setup_logging() -> None:

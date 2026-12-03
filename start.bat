@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title Instanotificator
+title Bargainnotificator
 
 if not exist "config.ini" (
     copy "config.example.ini" "config.ini" >nul
