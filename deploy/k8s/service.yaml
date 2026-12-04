@@ -1,0 +1,14 @@
+# Internal only - exposes the metrics port to Prometheus, nothing is published outside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bargainnotificator
+  labels:
+    app.kubernetes.io/name: bargainnotificator
+spec:
+  selector:
+    app.kubernetes.io/name: bargainnotificator
+  ports:
+    - name: metrics
+      port: 9100
+      targetPort: metrics

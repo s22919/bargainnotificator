@@ -10,7 +10,7 @@ if not exist "config.ini" (
     pause
     exit /b
 )
-call _srodowisko.bat || goto :error
+call _setup_env.bat || goto :error
 ".venv\Scripts\python.exe" main.py
 pause
 exit /b

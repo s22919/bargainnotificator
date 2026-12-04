@@ -1,4 +1,4 @@
-"""Wczytywanie i zapisywanie list przedmiotów (CSV) oraz dopasowywanie ofert."""
+"""Loading and saving item lists (CSV) and matching offers to them."""
 import csv
 import io
 import re
@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-import pliki
+import storage
+from categories import canonical
 from scrapers import ALLEGRO, DAMAGED, EBAY, OLX, Offer, build_search_url, site_from_url
 
 SITE_ALIASES = {
@@ -16,20 +17,20 @@ SITE_ALIASES = {
     "allegro lokalnie": [ALLEGRO],
     "allegrolokalnie": [ALLEGRO],
     "ebay": [EBAY],
-    # „oba” zostało z czasów dwóch serwisów - oznacza wszystkie (eBay tylko z kluczami w config.ini)
+    # "oba" ("both") dates back to when there were two sites - it means all of them (eBay only with keys in config.ini)
     "oba": [OLX, ALLEGRO, EBAY],
     "wszystkie": [OLX, ALLEGRO, EBAY],
     "": [OLX, ALLEGRO, EBAY],
 }
 YES = {"tak", "t", "1", "yes", "y", "true", "x"}
-# zrodlo_ceny_nowego, gdy cena sklepu nie jest progiem (aktualizuj_ceny / ceny.price_rules):
-# „odrzucona: morele.net (ponad 3x używanej)” albo „podejrzana: sklep (niższa niż używany)”
+# zrodlo_ceny_nowego when the shop price is not a threshold (update_prices / prices.price_rules):
+# "odrzucona: morele.net (ponad 3x używanej)" or "podejrzana: sklep (niższa niż używany)"
 REJECTED = re.compile(r"^(?:odrzucona|podejrzana): (.*) \((?:ponad \d+x używanej|niższa niż używany)\)$")
 
 
 @dataclass
 class Search:
-    """Jedno wyszukiwanie: przedmiot z CSV na konkretnym serwisie."""
+    """One search: an item from a CSV file on a specific site."""
     category: str
     name: str
     site: str
@@ -40,34 +41,35 @@ class Search:
     excluded: list[str] = field(default_factory=list)
     subcategory: str = ""
     estimated_price: float | None = None
-    new_price: float | None = None  # cena nowej sztuki będąca progiem (brak = model wycofany albo cena niepewna)
-    new_price_source: str = ""  # sklep, z którego jest cena nowej sztuki
-    query: str = ""  # kolumna `szukaj`: fraza albo własny link
-    generic: bool = False  # część „dowolnej marki” w gotowym komputerze (bundles.generic_parts)
-    store_price: float | None = None  # cena ze sklepu, także gdy nie jest progiem (np. podejrzanie niska)
-    new_price_date: str = ""  # kiedy sprawdzono cenę w sklepie
-    new_price_note: str = ""  # dlaczego cena ze sklepu nie jest progiem (ceny.price_rules)
-    estimate_info: str = ""  # skąd typowa cena używanego, np. „z 12 ofert z ostatnich 30 dni”
-    estimate_count: int = 0  # z ilu ogłoszeń policzono cenę w pliku (zrodlo_szacunku)
-    learning_only: bool = False  # brak jakiejkolwiek ceny - bot tylko zbiera ceny ofert, nie powiadamia
+    new_price: float | None = None  # new-item price used as the threshold (none = discontinued or unreliable price)
+    new_price_source: str = ""  # shop the new-item price comes from
+    query: str = ""  # the `szukaj` column: a phrase or a custom URL
+    generic: bool = False  # an "any brand" part in a complete PC (bundles.generic_parts)
+    store_price: float | None = None  # shop price, also when it's not a threshold (e.g. suspiciously low)
+    new_price_date: str = ""  # when the shop price was checked
+    new_price_note: str = ""  # why the shop price is not a threshold (prices.price_rules)
+    estimate_info: str = ""  # where the typical used price comes from, e.g. "z 12 ofert z ostatnich 30 dni"
+    estimate_count: int = 0  # how many listings the price in the file was computed from (zrodlo_szacunku)
+    learning_only: bool = False  # no price at all - the bot only collects offer prices, no alerts
 
     @property
     def key(self) -> str:
-        """Identyfikator wiersza (ten sam na wszystkich serwisach)."""
+        """Row identifier (the same on every site)."""
         return f"{self.category}|{self.name}"
 
     def title_ok(self, title: str) -> bool:
         return self.normalized_ok(normalize(title))
 
     def normalized_ok(self, title: str) -> bool:
-        """Jak title_ok, dla tekstu już po normalize() - przy wielu wierszach i długim opisie normalizujemy raz."""
+        """Like title_ok, for text already passed through normalize() - with many rows and a long description
+        we normalize once."""
         if not all(starts_word(word, title) for word in self.required):
             return False
         return not any(starts_word(word, title) for word in self.excluded)
 
     def describes(self, offer: Offer, text: str | None = None) -> bool:
-        """Czy oferta to ten przedmiot (bez patrzenia na cenę): słowa z tytułu, łączna pojemność zestawów RAM
-        i parametry z OLX. text = offer_text(offer) - liczony raz na ofertę, a nie dla każdego wiersza."""
+        """Whether the offer is this item (ignoring price): title keywords, total capacity of RAM kits and
+        OLX attributes. text = offer_text(offer) - computed once per offer, not for every row."""
         if text is None:
             text = offer_text(offer)
         return self.normalized_ok(text) and specs_ok(self, offer, text)
@@ -79,32 +81,34 @@ class Search:
             return False
         if self.price_max is not None and offer.price > self.price_max:
             return False
-        if self.new_price and offer.price >= self.new_price:  # musi być taniej niż nowy w sklepie
+        if self.new_price and offer.price >= self.new_price:  # must be cheaper than new in a shop
             return False
         return self.describes(offer, text)
 
 
 def starts_word(word: str, text: str) -> bool:
-    """Czy któreś słowo w tekście zaczyna się od `word` („128” pasuje do „128GB”)."""
+    """Whether any word in the text starts with `word` ("128" matches "128GB")."""
     return keyword_regex(word).search(text) is not None
 
 
-# między częściami słowa kluczowego może być spacja, myślnik, kropka, podkreślnik, ukośnik albo nic
+# between parts of a keyword there may be a space, hyphen, dot, underscore, slash or nothing
 SEPARATOR = r"[\s\-_./]*"
 
 
 @lru_cache(maxsize=None)
 def keyword_regex(word: str) -> re.Pattern:
-    """Regex słowa kluczowego odporny na zapis: „nh-d15” pasuje do „NH-D15”, „NHD15” i „NH D15”,
-    „3060” do „RTX3060”, „ti” do „3060Ti”, a „16gb” do „16 GB”.
+    """Keyword regex that tolerates different spellings: "nh-d15" matches "NH-D15", "NHD15" and "NH D15",
+    "3060" matches "RTX3060", "ti" matches "3060Ti", and "16gb" matches "16 GB".
 
-    Słowo dzielimy na części z liter i z cyfr. Początek musi wypaść na początku słowa w tytule, z wyjątkami:
-    - numer modelu (min. 3 cyfry) może stać tuż po nazwie serii z min. 2 liter („rtx3060”, „rx580”),
-      ale nie po pojedynczej literze („2x16gb” nie pasuje do „16gb”),
-    - słowo z liter (min. 2) może stać tuż po cyfrach („3060ti”, „5800xt”).
-    Zwykle wystarczy początek słowa („128” pasuje do „128GB”), ale całe słowo (bez dalszych liter) muszą
-    stanowić: krótkie końcówki z liter (do 3: „pc” nie pasuje do „PCIe”, „ti” do „Titanium”, „ii” do „III”,
-    „pro” do „procesor”) i słowa zakończone „!” („komputer!” nie pasuje do „komputerowa”)."""
+    The word is split into letter parts and digit parts. Its start must fall at the start of a word in the
+    title, with exceptions:
+    - a model number (3+ digits) may directly follow a series name of 2+ letters ("rtx3060", "rx580"),
+      but not a single letter ("2x16gb" doesn't match "16gb"),
+    - a letter word (2+ letters) may directly follow digits ("3060ti", "5800xt").
+    Usually the start of a word is enough ("128" matches "128GB"), but these must be whole words (no more
+    letters after them): short letter suffixes (up to 3: "pc" doesn't match "PCIe", "ti" doesn't match
+    "Titanium", "ii" doesn't match "III", "pro" doesn't match "procesor") and words ending in "!"
+    ("komputer!" doesn't match "komputerowa")."""
     whole = word.endswith("!")
     word = word.rstrip("!")
     parts = re.findall(r"[a-z]+|\d+", word)
@@ -114,8 +118,8 @@ def keyword_regex(word: str) -> re.Pattern:
         start = r"(?:(?<![a-z0-9])|(?<=[a-z]{2}))" if len(parts[0]) >= 3 else r"(?<![a-z0-9])"
     else:
         start = r"(?<![a-z])" if len(parts[0]) >= 2 else r"(?<![a-z0-9])"
-    # pojedyncza litera na końcu („x570-a”, „x570s”) oddzielona w tytule spacją lub myślnikiem nie może być
-    # początkiem dłuższego słowa („x570 aorus”), ale sklejona dalej działa jak początek („12700k” -> „12700kf”)
+    # a single trailing letter ("x570-a", "x570s") separated by a space or hyphen in the title must not be the
+    # start of a longer word ("x570 aorus"), but when glued on it works as a prefix ("12700k" -> "12700kf")
     if len(parts) > 1 and len(parts[-1]) == 1 and parts[-1].isalpha():
         last = parts.pop()
         end = r"(?![a-z])" if whole else ""
@@ -126,32 +130,32 @@ def keyword_regex(word: str) -> re.Pattern:
 
 
 def base_word(word: str) -> str:
-    """Słowo bez znacznika „całe słowo” (komputer! -> komputer) - do porównań list słów."""
+    """The word without the "whole word" marker (komputer! -> komputer) - for comparing word lists."""
     return word.rstrip("!")
 
 
 def normalize(text: str) -> str:
-    """Małe litery bez polskich znaków, żeby „szklo” pasowało do „szkło”."""
+    """Lowercase without Polish diacritics, so that "szklo" matches "szkło"."""
     text = text.lower().replace("ł", "l")
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
 
-# --- pojemność i parametry ---
+# --- capacity and attributes ---
 
-# zestaw kilku kości: „2x16GB”, „2 x 16 GB”, „(4x8GB)”
+# a kit of several modules: "2x16GB", "2 x 16 GB", "(4x8GB)"
 KIT = re.compile(r"(?<![\d.])([1-8])\s*x\s*(\d{1,3})\s*gb")
 CAPACITY = re.compile(r"(?<![\d.x])(\d{1,3})\s*gb(?![a-z])")
-# skrót pojemności: „RTX 5060 Ti 16G” = 16GB (ale nie „2.5G LAN”)
+# capacity shorthand: "RTX 5060 Ti 16G" = 16GB (but not "2.5G LAN")
 SHORT_GB = re.compile(r"(?<![a-z\d.])(\d{1,3})\s*g(?![a-z])")
-# pojemność pamięci karty w tytule („RTX 3060 12GB”) - wtedy parametr z OLX nie jest potrzebny
+# GPU memory in the title ("RTX 3060 12GB") - then the OLX attribute isn't needed
 VRAM_IN_TITLE = re.compile(r"(?<![\dx])\d{1,2}\s*gb")
-# pojemności, które mają w OLX własny przedział (48GB wypada między przedziałami - sprzedawcy wybierają różnie)
+# capacities that have their own range on OLX (48GB falls between ranges - sellers pick differently)
 RAM_SIZES_IN_PARAMS = {8, 16, 32, 64, 128}
 UNIT_GB = {"gb": 1, "tb": 1000}
 
 
 def ram_capacity(text: str) -> int | None:
-    """Łączna pojemność pamięci z tytułu (po normalize): „32GB (2x16GB)” i „2 x 16 GB” to 32."""
+    """Total memory capacity from the title (after normalize): "32GB (2x16GB)" and "2 x 16 GB" are 32."""
     if kit := KIT.search(text):
         return int(kit.group(1)) * int(kit.group(2))
     sizes = [int(size) for size in CAPACITY.findall(text)]
@@ -159,8 +163,8 @@ def ram_capacity(text: str) -> int | None:
 
 
 def offer_text(offer: Offer) -> str:
-    """Tytuł po normalize(), ze skrótem „16G” zamienionym na „16gb”. Przy zestawach RAM („2x16GB”) dopisana
-    łączna pojemność („32gb”), żeby pasował wiersz 32GB, który wymaga słowa „32gb”."""
+    """Title after normalize(), with the "16G" shorthand replaced by "16gb". For RAM kits ("2x16GB") the total
+    capacity is appended ("32gb"), so that the 32GB row, which requires the word "32gb", matches."""
     text = SHORT_GB.sub(r"\1gb", normalize(offer.title))
     if kit := KIT.search(text):
         text += f" {int(kit.group(1)) * int(kit.group(2))}gb"
@@ -168,7 +172,7 @@ def offer_text(offer: Offer) -> str:
 
 
 def param_range(value: str | None) -> tuple[float, float] | None:
-    """Przedział z parametru OLX w GB: „24gb-32gb”, „up-to-4gb”, „64gb-and-more”, „0-128gb”, „1tb-and-more”."""
+    """Range in GB from an OLX attribute: "24gb-32gb", "up-to-4gb", "64gb-and-more", "0-128gb", "1tb-and-more"."""
     if not value:
         return None
     numbers = re.findall(r"(\d+)(gb|tb)?", value)
@@ -189,7 +193,7 @@ def in_range(size: float, value: str | None) -> bool:
 
 
 def row_size_gb(search: Search) -> int | None:
-    """Pojemność z wymaganych słów wiersza („32gb” -> 32, „1tb” -> 1000)."""
+    """Capacity from the row's required words ("32gb" -> 32, "1tb" -> 1000)."""
     for word in search.required:
         if m := re.fullmatch(r"(\d+)(gb|tb)", base_word(word)):
             return int(m.group(1)) * UNIT_GB[m.group(2)]
@@ -197,14 +201,14 @@ def row_size_gb(search: Search) -> int | None:
 
 
 def row_vram_gb(search: Search) -> int | None:
-    """Pamięć karty z nazwy wiersza („RTX 3060 12GB” -> 12); brak = model z jedną wersją pamięci."""
+    """GPU memory from the row name ("RTX 3060 12GB" -> 12); none = a model with a single memory variant."""
     m = re.search(r"(?<![\d.])(\d{1,2})\s*gb", normalize(search.name))
     return int(m.group(1)) if m else None
 
 
 def specs_ok(search: Search, offer: Offer, text: str) -> bool:
-    """Pojemność i parametry ogłoszenia: zestaw 2x32GB to nie wiersz 32GB, pamięć SO-DIMM (do laptopa)
-    to nie DIMM, a dysk z parametrem „HDD” to nie SSD. Parametry podaje tylko OLX."""
+    """Capacity and listing attributes: a 2x32GB kit is not a 32GB row, SO-DIMM memory (for laptops) is not
+    DIMM, and a drive with the "HDD" attribute is not an SSD. Only OLX provides attributes."""
     params = offer.params
     if search.category == "ram":
         size, total = row_size_gb(search), ram_capacity(text)
@@ -222,7 +226,7 @@ def specs_ok(search: Search, offer: Offer, text: str) -> bool:
         vram = row_vram_gb(search)
         if vram and not VRAM_IN_TITLE.search(text) and not in_range(vram, params.get("graphicscardmemory")):
             return False
-    elif search.category == "dyski":
+    elif search.category == "drives":
         kind = params.get("disktype_components_and_parts", "")
         if kind.startswith("external"):
             return False
@@ -234,7 +238,7 @@ def specs_ok(search: Search, offer: Offer, text: str) -> bool:
     return True
 
 
-# --- pliki CSV ---
+# --- CSV files ---
 
 def words(cell: str) -> list[str]:
     return [normalize(w.strip()) for w in cell.split(",") if w.strip()]
@@ -246,8 +250,8 @@ def parse_price(cell: str) -> float | None:
 
 
 def shop_price(row: dict) -> float | None:
-    """Cena nowej sztuki w sklepie. Przy modelach wycofanych cena_nowego to cena z premiery, a przy cenie
-    niewiarygodnej (aktualizuj_ceny: „odrzucona: …”, „podejrzana: …”) - wtedy None."""
+    """New-item price in a shop. For discontinued models cena_nowego is the launch price, and for an
+    unreliable price (update_prices: "odrzucona: …", "podejrzana: …") - in both cases None."""
     if not row.get("zrodlo_ceny_nowego") or row["zrodlo_ceny_nowego"].startswith(("premiera", "odrzucona", "podejrzana")):
         return None
     try:
@@ -257,8 +261,8 @@ def shop_price(row: dict) -> float | None:
 
 
 def row_store_price(row: dict) -> tuple[float, str] | None:
-    """(cena ze sklepu, sklep) także wtedy, gdy aktualizuj_ceny ją odrzucił - bot sam sprawdza, czy pasuje
-    do aktualnej ceny używanego. None = cena z premiery (model wycofany) albo brak."""
+    """(shop price, shop) also when update_prices rejected it - the bot checks by itself whether it fits the
+    current used price. None = launch price (discontinued model) or no price."""
     source = row.get("zrodlo_ceny_nowego", "")
     rejected = REJECTED.match(source)
     source = rejected.group(1) if rejected else source
@@ -267,8 +271,8 @@ def row_store_price(row: dict) -> tuple[float, str] | None:
 
 
 def read_rows(path: Path) -> tuple[list[str], list[dict]]:
-    """Zwraca (nagłówki, wiersze). Wiersze mają klucze małymi literami."""
-    # Excel zapisuje CSV w UTF-8 (z BOM) albo w cp1250 - obsługujemy oba
+    """Returns (headers, rows). Row keys are lowercase."""
+    # Excel saves CSV as UTF-8 (with BOM) or cp1250 - both are supported
     for encoding in ("utf-8-sig", "cp1250"):
         try:
             text = path.read_text(encoding=encoding)
@@ -286,16 +290,16 @@ def read_rows(path: Path) -> tuple[list[str], list[dict]]:
 
 
 def write_rows(path: Path, headers: list[str], rows: list[dict]) -> None:
-    # UTF-8 z BOM i średnik - tak Excel poprawnie otwiera polskie znaki
+    # UTF-8 with BOM and a semicolon - this is how Excel opens Polish characters correctly
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=headers, delimiter=";", lineterminator="\n", extrasaction="ignore")
     writer.writeheader()
     writer.writerows(rows)
-    pliki.write_atomic(path, buf.getvalue(), encoding="utf-8-sig")
+    storage.write_atomic(path, buf.getvalue(), encoding="utf-8-sig")
 
 
 def sites_for(row: dict) -> list[str] | None:
-    """Serwisy, na których szukać przedmiotu z wiersza (None = błędny wiersz)."""
+    """Sites to search for the row's item (None = invalid row)."""
     query = row.get("szukaj", "")
     if query.startswith("http"):
         site = site_from_url(query)
@@ -304,7 +308,7 @@ def sites_for(row: dict) -> list[str] | None:
 
 
 def load_all_searches(categories_dir: Path) -> list[Search]:
-    """Wczytuje wszystkie kategorie - każdy plik CSV w folderze to jedna kategoria."""
+    """Loads all categories - every CSV file in the folder is one category."""
     searches = []
     for path in sorted(categories_dir.glob("*.csv")):
         try:
@@ -352,7 +356,7 @@ def searches_for_row(category: str, row: dict) -> list[Search]:
     ]
 
 
-# wczytane pliki: ścieżka -> ((czas zmiany, rozmiar), wyszukiwania) - plik jest czytany ponownie dopiero po zmianie
+# loaded files: path -> ((modification time, size), searches) - a file is read again only after it changes
 _loaded: dict[Path, tuple[tuple[int, int], list[Search]]] = {}
 
 
@@ -367,7 +371,7 @@ def load_searches(path: Path) -> list[Search]:
         if row.get("aktywny", "tak").lower() not in YES:
             continue
         try:
-            searches += searches_for_row(path.stem, row)
+            searches += searches_for_row(canonical(path.stem), row)
         except ValueError as e:
             print(f"[CSV] {path.name} wiersz {line_no}: {e}")
     _loaded[path] = (stamp, searches)

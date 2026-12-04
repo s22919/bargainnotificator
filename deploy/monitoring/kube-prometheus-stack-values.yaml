@@ -1,0 +1,58 @@
+# Values for the prometheus-community/kube-prometheus-stack Helm chart, sized for a small local cluster
+# (kind in Docker Desktop: about 1.5 GB of memory for the whole stack).
+#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+#     -n monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack-values.yaml
+prometheus:
+  prometheusSpec:
+    # pick up ServiceMonitors and PrometheusRules from every namespace, not only those labelled for this release
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 15d
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 1Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+
+# no receivers are configured; alerts are visible in Prometheus and Grafana (the bot itself reports to Discord)
+alertmanager:
+  enabled: false
+
+grafana:
+  # without adminPassword the chart generates one; the local scripts set admin/admin (Grafana is reachable only
+  # through kubectl port-forward on this computer). Read a generated one with:
+  #   kubectl -n monitoring get secret monitoring-grafana -o jsonpath="{.data.admin-password}" | base64 -d
+  persistence:
+    enabled: true
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi

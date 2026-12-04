@@ -1,0 +1,47 @@
+# Alert rules - the single source for both setups: Docker Compose loads this file directly, and
+# deploy/azure/deploy.sh wraps it in a PrometheusRule for the Prometheus Operator in Kubernetes.
+groups:
+  - name: bargainnotificator
+    rules:
+      - alert: BargainBotStuck
+        expr: time() - max(bargain_last_step_timestamp_seconds) > 900
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The bot has not finished a step for over 15 minutes
+          description: Steps run every 30 s (2 min at night). Check the pod logs.
+
+      - alert: BargainSiteDown
+        expr: max by (site) (bargain_site_up) == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.site }} has been failing for 30 minutes"
+          description: The site blocks requests or its page layout changed.
+
+      - alert: BargainEbayQuotaNearLimit
+        expr: max(bargain_ebay_requests_today) > 4000
+        labels:
+          severity: warning
+        annotations:
+          summary: "eBay API calls today: {{ $value }} of 5000"
+          description: The bot pauses eBay at limit_dzienny (4500 by default) until midnight.
+
+      - alert: BargainDiscordFailing
+        expr: increase(bargain_alert_failures_total[30m]) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: Discord alerts are failing to send
+          description: Check webhook_url in config.ini and the webhook's channel permissions.
+
+      - alert: BargainNoOffers
+        expr: sum(increase(bargain_offers_fetched_total[2h])) == 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: No offers downloaded for 2 hours
+          description: All sites may be blocking the bot's IP address.

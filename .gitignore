@@ -1,13 +1,13 @@
-# prywatne ustawienia (link webhooka) - wzór jest w config.example.ini
+# private settings (webhook URL, eBay keys) - the template is config.example.ini
 config.ini
-# stan programu - każdy ma własny
+# program state - local to each user
 widziane.json
+widziane.json.bak
 
 .venv/
 __pycache__/
 *.pyc
-widziane.json.bak
-# zbierane przez bota w trakcie pracy
+# collected by the bot while running
 historia_cen.csv
 ceny_z_ofert.csv
 brakujace.json
@@ -16,3 +16,7 @@ stan_ebay.json
 bot.log*
 *.tmp
 *.zepsuty
+# local Docker Compose data
+data/
+# Kubernetes secret with the real config (the template is k8s/secret.example.yaml)
+k8s/secret.yaml

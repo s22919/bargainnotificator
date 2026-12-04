@@ -1,0 +1,10 @@
+# State that must survive restarts: seen offers, learned price history, eBay quota counter, logs.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bargainnotificator-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

@@ -1,4 +1,4 @@
-"""Wysyłanie powiadomień na Discorda przez webhook."""
+"""Sending alerts to Discord through a webhook. The message texts are in Polish."""
 import re
 import time
 from datetime import datetime, timezone
@@ -6,19 +6,20 @@ from datetime import datetime, timezone
 from curl_cffi import requests
 
 from bundles import Bundle
+from categories import label
 from items import Search, normalize
 from scrapers import EBAY, OLX, Offer
 
 SITE_NAMES = {OLX: "OLX", "allegro": "Allegro Lokalnie", EBAY: "eBay"}
 SITE_COLORS = {OLX: 0x23E5DB, "allegro": 0xFF5A00, EBAY: 0xE53238}
-# poziom oferty względem typowej ceny używanego: znaczek i kolor ramki
+# deal tier relative to the typical used price: emoji and embed colour
 TIERS = {
-    "okazja": ("🔥", 0xE67E22),  # do 80% typowej ceny używanego
-    "dobra": ("🟢", 0x2ECC71),  # do typowej ceny używanego
-    "zwykla": ("⚪", 0x95A5A6),  # taniej niż nowy, ale drożej niż typowy używany
+    "okazja": ("🔥", 0xE67E22),  # steal: up to 80% of the typical used price
+    "dobra": ("🟢", 0x2ECC71),  # good: up to the typical used price
+    "zwykla": ("⚪", 0x95A5A6),  # regular: cheaper than new, but above the typical used price
 }
 settings = {"deal_share": 0.8}
-# kontakt poza serwisem i przedpłaty - typowe przy oszustwach
+# contact outside the platform and prepayments - typical of scams
 SCAM_PHRASES = re.compile(r"whatsapp|telegram|napisz (na )?(mail|e-?maila?)|kontakt (mailowy|e-?mail)|tylko przelew"
                           r"|przedplat|zaliczk")
 NEW_ACCOUNT_DAYS = 30
@@ -30,7 +31,7 @@ def format_price(price: float) -> str:
 
 
 def difference(price: float, reference: float) -> str:
-    """„540 zł taniej (−45%)” albo „50 zł drożej (+8%)”."""
+    """Text like "540 zł taniej (−45%)" (cheaper) or "50 zł drożej (+8%)" (more expensive)."""
     diff = reference - price
     word = "taniej" if diff >= 0 else "drożej"
     return f"{format_price(abs(diff))} {word} ({-diff / reference:+.0%})".replace("-", "−")
@@ -45,13 +46,13 @@ def tier(price: float, used: float | None) -> str:
 
 
 def should_ping(price: float, used: float | None, store: float | None, auction: bool) -> bool:
-    """@everyone tylko przy 🔥 i 🟢 - nie przy licytacjach (cena jeszcze wzrośnie) ani przy ofertach droższych
-    od nowej sztuki w sklepie (także gdy cena sklepu jest podejrzana i nie jest progiem)."""
+    """@everyone only for 🔥 and 🟢 - not for auctions (the price will still go up) or offers above the new price
+    in a shop (also when the shop price is suspicious and isn't a threshold)."""
     return tier(price, used) != "zwykla" and not auction and not (store and price >= store)
 
 
 def price_fields(offer: Offer, label: str = "Cena") -> list[dict]:
-    """Cena w zł; dla eBay razem z wysyłką do Polski i z kwotą w oryginalnej walucie."""
+    """Price in PLN; for eBay including shipping to Poland, plus the amount in the original currency."""
     if not offer.original_price:
         return [{"name": label, "value": format_price(offer.price), "inline": True}]
     return [
@@ -68,7 +69,7 @@ def _date(value: str) -> str:
 
 
 def new_price_fields(search: Search) -> list[dict]:
-    """Cena nowej sztuki: sklep i data sprawdzenia, a gdy cena nie jest progiem - dlaczego."""
+    """New-item price: shop and check date, and when the price is not a threshold - why."""
     if not search.store_price:
         return []
     source = ", ".join(part for part in (search.new_price_source, _date(search.new_price_date)) if part)
@@ -86,7 +87,7 @@ def account_age_days(offer: Offer) -> int | None:
 
 
 def seller_fields(offer: Offer) -> list[dict]:
-    """Kto sprzedaje i jak można kupić: firma / osoba prywatna, wiek konta, Przesyłka OLX, negocjacja, licytacja."""
+    """Who sells and how to buy: business / private, account age, OLX shipping, negotiable, auction."""
     fields = []
     if offer.site == OLX:
         who = "firma" if offer.business else "osoba prywatna"
@@ -108,7 +109,7 @@ def seller_fields(offer: Offer) -> list[dict]:
 
 
 def warnings(offer: Offer, used: float | None) -> list[str]:
-    """Sygnały ostrzegawcze (🚩): prośba o kontakt poza serwisem albo przedpłatę, bardzo tania oferta z nowego konta."""
+    """Warning signs (🚩): a request to contact off-platform or to prepay, a very cheap offer from a new account."""
     reasons = []
     if SCAM_PHRASES.search(normalize(f"{offer.title}\n{offer.description}")):
         reasons.append("prośba o kontakt poza serwisem albo przedpłatę")
@@ -119,7 +120,7 @@ def warnings(offer: Offer, used: float | None) -> list[str]:
 
 
 def headline(search: Search, offer: Offer) -> str:
-    """Najważniejsza informacja, pokazywana dużą czcionką: o ile taniej niż nowy (albo niż typowy używany)."""
+    """The key information, shown in large type: how much cheaper than new (or than the typical used price)."""
     mark = TIERS[tier(offer.price, search.estimated_price)][0]
     if search.new_price:
         return f"{mark} {difference(offer.price, search.new_price)} niż nowy"
@@ -144,7 +145,7 @@ def send(webhook_url: str, search: Search, offer: Offer) -> None:
     flags = warnings(offer, used)
     if flags:
         fields.append({"name": "🚩 Uwaga", "value": "; ".join(flags), "inline": False})
-    footer = [SITE_NAMES.get(offer.site, offer.site), search.category, search.subcategory, search.name]
+    footer = [SITE_NAMES.get(offer.site, offer.site), label(search.category), search.subcategory, search.name]
     embed = {
         "title": offer.title[:256],
         "url": offer.url,
@@ -155,10 +156,11 @@ def send(webhook_url: str, search: Search, offer: Offer) -> None:
     if offer.image:
         embed["thumbnail"] = {"url": offer.image}
 
-    # „## ” = duża czcionka na Discordzie
+    # "## " = large type on Discord
     flag = "🚩 " if flags else ""
     ping = should_ping(offer.price, used, search.store_price, offer.auction)
-    post(webhook_url, f"**{search.name}** [{search.category}]\n## {flag}{headline(search, offer)}\n{offer.url}", embed, ping)
+    post(webhook_url, f"**{search.name}** [{label(search.category)}]\n## {flag}{headline(search, offer)}\n{offer.url}",
+         embed, ping)
 
 
 def bundle_headline(bundle: Bundle, offer: Offer) -> str:
@@ -211,8 +213,8 @@ def send_bundle(webhook_url: str, bundle: Bundle, offer: Offer) -> None:
 
 
 def post(webhook_url: str, text: str, embed: dict | None = None, ping: bool = False) -> None:
-    """ping = @everyone (powiadamia cały kanał; webhook musi mieć uprawnienie „Wspominanie @everyone”,
-    inaczej to zwykły tekst). Bez pingu wiadomość pojawia się na kanale po cichu."""
+    """ping = @everyone (notifies the whole channel; the webhook needs the "Mention @everyone" permission,
+    otherwise it's plain text). Without a ping the message appears in the channel silently."""
     payload = {
         "content": ("@everyone " if ping else "") + text,
         "allowed_mentions": {"parse": ["everyone"] if ping else []},
@@ -221,7 +223,7 @@ def post(webhook_url: str, text: str, embed: dict | None = None, ping: bool = Fa
         payload["embeds"] = [embed]
     for _ in range(5):
         resp = requests.post(webhook_url, json=payload, timeout=30)
-        if resp.status_code == 429:  # limit Discorda - czekamy ile każe
+        if resp.status_code == 429:  # Discord rate limit - wait as long as it says
             time.sleep(float(resp.json().get("retry_after", 1)))
             continue
         resp.raise_for_status()

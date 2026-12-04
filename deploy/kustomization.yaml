@@ -1,0 +1,29 @@
+# Kubernetes deployment of Bargainnotificator:   kubectl apply -k deploy
+# deploy/local/up.ps1 (Windows) or up.sh runs it in a local kind cluster with Prometheus and Grafana.
+# Needs a secret with config.ini first (see k8s/secret.example.yaml). ServiceMonitor and the dashboard ConfigMap
+# are picked up by kube-prometheus-stack (deploy/monitoring/kube-prometheus-stack-values.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bargainnotificator
+
+resources:
+  - k8s/namespace.yaml
+  - k8s/pvc.yaml
+  - k8s/deployment.yaml
+  - k8s/service.yaml
+  - k8s/servicemonitor.yaml
+
+# built locally and loaded into the cluster (kind load docker-image); change it to use an image from a registry
+images:
+  - name: bargainnotificator
+    newName: bargainnotificator
+    newTag: local
+
+configMapGenerator:
+  - name: grafana-dashboard-bargainnotificator
+    files:
+      - monitoring/grafana/bargainnotificator.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

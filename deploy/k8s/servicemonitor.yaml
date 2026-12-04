@@ -1,0 +1,14 @@
+# Tells the Prometheus Operator (kube-prometheus-stack) to scrape the bot every 30 s.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: bargainnotificator
+  labels:
+    app.kubernetes.io/name: bargainnotificator
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bargainnotificator
+  endpoints:
+    - port: metrics
+      interval: 30s

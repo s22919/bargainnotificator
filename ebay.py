@@ -1,17 +1,19 @@
-"""eBay przez oficjalne Browse API: najnowsze oferty z Europy z dostawą do Polski, ceny w zł razem z wysyłką.
+"""eBay through the official Browse API: the newest offers from Europe that ship to Poland, prices in PLN
+including shipping.
 
-Klucze (client_id, client_secret) zakłada się za darmo na developer.ebay.com i wpisuje do config.ini [ebay]."""
+The keys (client_id, client_secret) are free at developer.ebay.com and go into config.ini [ebay]."""
 import base64
 import threading
 import time
 from datetime import date, datetime
-from pathlib import Path
 from urllib.parse import urlencode
 
 from curl_cffi import requests
 
 import http_client
-import pliki
+import metrics
+import storage
+from categories import PCS
 from scrapers import DAMAGED, EBAY, NEW, USED, Offer
 
 API = "https://api.ebay.com/buy/browse/v1/item_summary/search"
@@ -22,41 +24,41 @@ settings = {
     "client_secret": "",
     "markets": ["EBAY_DE", "EBAY_GB", "EBAY_FR", "EBAY_IT", "EBAY_ES", "EBAY_NL", "EBAY_AT", "EBAY_BE", "EBAY_IE", "EBAY_CH", "EBAY_PL"],
     "daily_limit": 4500,
-    "import_vat": 0.23,  # VAT przy imporcie spoza UE (np. z Wielkiej Brytanii, Szwajcarii, Norwegii)
-    "customs_fee": 30.0,  # opłata przewoźnika za odprawę (paczki powyżej 150 EUR), zł
-    "fx_margin": 0.02,  # bank / eBay przelicza walutę drożej niż średni kurs NBP
+    "import_vat": 0.23,  # import VAT for purchases from outside the EU (e.g. the UK, Switzerland, Norway)
+    "customs_fee": 30.0,  # carrier customs-clearance fee (parcels over 150 EUR), PLN
+    "fx_margin": 0.02,  # the bank / eBay converts currency at a worse rate than the NBP average
 }
-USAGE_PATH = Path(__file__).parent / "stan_ebay.json"
+USAGE_PATH = storage.DATA_DIR / "stan_ebay.json"
 
-# kategorie eBay (numery wspólne dla europejskich rynków); dyski to SSD i HDD - dwie kategorie
+# eBay categories (IDs shared by European marketplaces); drives are SSD and HDD - two categories
 CATEGORIES = {
-    "procesor": ["164"],
-    "plytaglowna": ["1244"],
+    "cpu": ["164"],
+    "motherboard": ["1244"],
     "ram": ["170083"],
     "gpu": ["27386"],
-    "dyski": ["175669", "56083"],
-    "zasilacze": ["42017"],
-    "obudowa": ["42014"],
-    "chlodzenie": ["131486"],
-    "komputery": ["179"],  # PC Desktops & All-In-Ones
+    "drives": ["175669", "56083"],
+    "psu": ["42017"],
+    "case": ["42014"],
+    "cooling": ["131486"],
+    PCS: ["179"],  # PC Desktops & All-In-Ones
 }
-# kraje europejskie (bez Rosji i Białorusi - stamtąd nie ma wysyłki do Polski)
+# European countries (without Russia and Belarus - no shipping to Poland from there)
 EUROPE = {
     "AD", "AL", "AT", "BA", "BE", "BG", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "GR", "HR", "HU", "IE",
     "IS", "IT", "LI", "LT", "LU", "LV", "MC", "MD", "ME", "MK", "MT", "NL", "NO", "PL", "PT", "RO", "RS", "SE", "SI", "SK",
     "SM", "UA", "VA", "XK",
 }
-# kraje UE (i Monako, rozliczane jak Francja) - z innych krajów Europy przy zakupie dochodzi VAT importowy
+# EU countries (and Monaco, treated like France) - purchases from other European countries add import VAT
 EU_VAT = {
     "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU",
     "LV", "MC", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
 }
-# do 150 EUR VAT pobiera eBay przy zakupie; powyżej paczka przechodzi odprawę u przewoźnika (dodatkowa opłata)
+# up to 150 EUR eBay collects the VAT at purchase; above that the parcel goes through customs at the carrier (extra fee)
 CUSTOMS_FREE_EUR = 150
-# tytuły po angielsku i niemiecku - polskie wykluczenia z CSV ich nie złapią
+# titles in English and German - the Polish exclusions from the CSV won't catch them
 JUNK_WORDS = ("defekt", "defective", "for parts", "broken", "faulty", "not working", "box only", "empty box",
               "leerkarton", "nur ovp", "nur karton", "laptop", "notebook")
-CONDITIONS = {"1000": NEW, "1500": NEW, "7000": DAMAGED}  # reszta (2000-6000) to używane i odnowione
+CONDITIONS = {"1000": NEW, "1500": NEW, "7000": DAMAGED}  # the rest (2000-6000) are used and refurbished
 
 _token = {"value": "", "expires": 0.0}
 _lock = threading.Lock()
@@ -65,7 +67,7 @@ _rates: dict = {"day": None, "rates": {}}
 
 
 class LimitReached(http_client.Blocked):
-    """Wyczerpany dzienny limit zapytań do eBay - przerwa do północy."""
+    """The daily eBay request quota is used up - pause until midnight."""
 
 
 def configured() -> bool:
@@ -73,11 +75,11 @@ def configured() -> bool:
 
 
 def feed_urls(category: str, market: str) -> list[str]:
-    """Adresy zapytań API dla kategorii. Rynek (nagłówek X-EBAY-C-MARKETPLACE-ID) jest zapisany po #."""
+    """API request URLs for a category. The marketplace (X-EBAY-C-MARKETPLACE-ID header) is stored after #."""
     params = {
         "sort": "newlyListed",
         "limit": "200",
-        # dostawa do Polski, nowe i używane (bez „na części”), tylko kup teraz (licytacje mają zaniżoną cenę)
+        # delivery to Poland, new and used (not "for parts"), Buy It Now only (auction prices are misleadingly low)
         "filter": "deliveryCountry:PL,conditions:{NEW|USED},buyingOptions:{FIXED_PRICE|BEST_OFFER}",
     }
     return [f"{API}?{urlencode({**params, 'category_ids': cid})}#{market}" for cid in CATEGORIES.get(category, [])]
@@ -106,10 +108,10 @@ def _access_token() -> str:
 
 
 def _count_request() -> None:
-    """Liczy zapytania z dziś - także sprzed ponownego uruchomienia bota (stan_ebay.json)."""
+    """Counts today's requests - including those made before the bot was restarted (stan_ebay.json)."""
     with _lock:
         if _usage["day"] is None:
-            saved = pliki.read_json(USAGE_PATH, {})
+            saved = storage.read_json(USAGE_PATH, {})
             _usage.update(day=saved.get("day"), count=saved.get("count", 0))
         today = date.today().isoformat()
         if _usage["day"] != today:
@@ -118,14 +120,15 @@ def _count_request() -> None:
             midnight = datetime.combine(date.today(), datetime.min.time()).timestamp() + 24 * 3600
             raise LimitReached("api.ebay.com (dzienny limit zapytań)", midnight)
         _usage["count"] += 1
+        metrics.EBAY_REQUESTS_TODAY.set(_usage["count"])
         try:
-            pliki.write_json(USAGE_PATH, {"day": today, "count": _usage["count"]})
+            storage.write_json(USAGE_PATH, {"day": today, "count": _usage["count"]})
         except OSError:
             pass
 
 
 def pln_rate(currency: str) -> float | None:
-    """Średni kurs NBP (tabela A), pobierany raz dziennie."""
+    """NBP average exchange rate (table A), fetched once a day."""
     if currency == "PLN":
         return 1.0
     if _rates["day"] != date.today():
@@ -148,7 +151,7 @@ def fetch(url: str) -> list[Offer]:
     resp = http_client.get(api_url, headers={
         "Authorization": f"Bearer {_access_token()}",
         "X-EBAY-C-MARKETPLACE-ID": market or "EBAY_DE",
-        # koszt wysyłki liczony do Polski
+        # shipping cost calculated to Poland
         "X-EBAY-C-ENDUSERCTX": "contextualLocation=country%3DPL",
     })
     return parse(resp.json())
@@ -159,8 +162,9 @@ def _fx_margin(currency: str) -> float:
 
 
 def landed_price(price: tuple[float, str], ship: tuple[float, str], country: str) -> tuple[float, str] | None:
-    """Ile naprawdę zapłacisz w zł: cena + wysyłka po kursie NBP z marżą przewalutowania, a spoza UE także
-    VAT importowy (i opłata za odprawę powyżej 150 EUR). Drugi element to opis do powiadomienia."""
+    """What you really pay in PLN: price + shipping at the NBP rate with the conversion margin, and for
+    shipments from outside the EU also import VAT (and the customs fee above 150 EUR). The second element is
+    the description shown in the alert."""
     price_rate, ship_rate, eur = pln_rate(price[1]), pln_rate(ship[1]), pln_rate("EUR")
     if price_rate is None or ship_rate is None:
         return None
@@ -186,7 +190,7 @@ def parse(data: dict) -> list[Offer]:
         if any(word in title.lower() for word in JUNK_WORDS):
             continue
         price = _money(item.get("price"))
-        # najtańsza wysyłka do Polski; oferty bez podanego kosztu pomijamy (nie wiadomo, ile naprawdę zapłacisz)
+        # cheapest shipping to Poland; offers without a stated cost are skipped (the real total is unknown)
         shipping = [m for m in (_money(o.get("shippingCost")) for o in item.get("shippingOptions") or []) if m]
         if not price or not shipping:
             continue

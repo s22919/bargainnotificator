@@ -1,38 +1,42 @@
-"""Bargainnotificator - pilnuje nowych ofert na OLX, Allegro Lokalnie i eBay i powiadamia na Discordzie."""
+"""Bargainnotificator - watches for new offers on OLX, Allegro Lokalnie and eBay and sends alerts to Discord."""
 import configparser
 import itertools
 import logging
 import random
+import signal
 import sys
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-import ceny
 import discord_webhook
 import ebay
 import http_client
-import pliki
-import raport
+import metrics
+import prices
+import report
+import storage
 from bundles import Bundle, bundle_parts, find_bundle, find_pc, pc_parts
+from categories import PCS, canonical, canonical_folder
 from items import Search, load_all_searches, normalize, offer_text, starts_word
-from scrapers import ALLEGRO, EBAY, OLX, PCS, category_feed_url, fetch_offers
+from scrapers import ALLEGRO, EBAY, OLX, category_feed_url, fetch_offers
 
-BASE_DIR = Path(__file__).parent
-CONFIG_PATH = BASE_DIR / "config.ini"
-SEEN_PATH = BASE_DIR / "widziane.json"
-LOG_PATH = BASE_DIR / "bot.log"
+BASE_DIR = storage.BASE_DIR
+CONFIG_PATH = storage.CONFIG_PATH
+SEEN_PATH = storage.DATA_DIR / "widziane.json"
+LOG_PATH = storage.DATA_DIR / "bot.log"
 MAX_SEEN_PER_SEARCH = 1000
-MAX_SEEN_EBAY = 5000  # jedna lista na wszystkie rynki eBay (po 200 ofert z każdego)
+MAX_SEEN_EBAY = 5000  # one list for all eBay marketplaces (200 offers from each)
 YES = {"tak", "t", "1", "yes", "y", "true"}
-# kolejność kategorii w obiegu; pozostałe pliki CSV idą na końcu, alfabetycznie
-CATEGORY_ORDER = ["gpu", "procesor", "ram", "plytaglowna", "dyski", "zasilacze", "obudowa", "chlodzenie"]
-# wysłane oferty po (serwis, sprzedawca, tytuł, cena) - firma potrafi wystawić 8 identycznych ogłoszeń
+# category order in the cycle; other CSV files go last, alphabetically
+CATEGORY_ORDER = ["gpu", "cpu", "ram", "motherboard", "drives", "psu", "case", "cooling"]
+# sent offers by (site, seller, title, price) - a business can post 8 identical listings
 SERIES_KEY = "serie"
-# po tylu minutach samych błędów serwisu idzie ostrzeżenie na Discorda
+# after this many minutes of nothing but errors from a site, a warning goes to Discord
 ALERT_AFTER = timedelta(minutes=15)
 
 _seen_lock = threading.Lock()
@@ -40,7 +44,7 @@ logger = logging.getLogger("bargainnotificator")
 
 
 def setup_logging() -> None:
-    """Komunikaty w oknie i w pliku bot.log (do 4 plików po 5 MB - najstarsze są usuwane)."""
+    """Messages in the console window and in bot.log (up to 4 files of 5 MB - the oldest are deleted)."""
     logger.setLevel(logging.INFO)
     console = logging.StreamHandler(sys.stdout)
     console.setFormatter(logging.Formatter("[%(asctime)s] %(message)s", "%H:%M:%S"))
@@ -56,7 +60,7 @@ def setup_logging() -> None:
 def log(msg: str) -> None:
     if logger.handlers:
         logger.info(msg)
-    else:  # moduł użyty bez setup_logging (np. w testach)
+    else:  # module used without setup_logging (e.g. in tests)
         print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
@@ -71,13 +75,13 @@ def load_config() -> dict:
         "webhook_url": cfg.get("discord", "webhook_url", fallback="").strip(),
         "alerts": _yes(cfg, "discord", "ostrzezenia_o_awariach", "tak"),
         "report": _yes(cfg, "discord", "raport_brakujacych_modeli", "tak"),
-        "categories_dir": cfg.get("sprawdzanie", "folder_kategorii", fallback="kategorie").strip() or "kategorie",
+        "categories_dir": canonical_folder(cfg.get("sprawdzanie", "folder_kategorii", fallback="categories")) or "categories",
         "interval": cfg.getfloat("sprawdzanie", "co_ile_sekund_kolejna_kategoria", fallback=30),
         "night_from": cfg.getint("sprawdzanie", "tryb_nocny_od", fallback=1),
         "night_to": cfg.getint("sprawdzanie", "tryb_nocny_do", fallback=7),
         "night_interval": cfg.getfloat("sprawdzanie", "co_ile_sekund_kolejna_kategoria_w_nocy", fallback=120),
-        "priority": [c.strip().lower() for c in cfg.get("sprawdzanie", "czesciej_sprawdzane",
-                                                        fallback="komputery, gpu, procesor, ram").split(",") if c.strip()],
+        "priority": [canonical(c) for c in cfg.get("sprawdzanie", "czesciej_sprawdzane",
+                                                    fallback="pcs, gpu, cpu, ram").split(",") if c.strip()],
         "priority_ratio": cfg.getfloat("sprawdzanie", "ile_razy_czesciej", fallback=3),
         "max_gap": timedelta(minutes=cfg.getfloat("sprawdzanie", "max_przerwa_kategorii_minut", fallback=15)),
         "pause_min": cfg.getfloat("sprawdzanie", "przerwa_min_sekund", fallback=2),
@@ -114,7 +118,7 @@ def apply_settings(config: dict) -> None:
     )
     if config["ebay_markets"]:
         ebay.settings["markets"] = config["ebay_markets"]
-    ceny.settings.update(min_share=config["min_share"], margin=config["margin"])
+    prices.settings.update(min_share=config["min_share"], margin=config["margin"])
     discord_webhook.settings.update(deal_share=config["deal_share"])
 
 
@@ -126,19 +130,19 @@ def is_night(config: dict) -> bool:
 
 
 def load_seen() -> dict[str, list[str]]:
-    return pliki.read_json(SEEN_PATH, {})
+    return storage.read_json(SEEN_PATH, {})
 
 
 def save_seen(seen: dict[str, list[str]]) -> None:
     with _seen_lock:
         try:
-            pliki.write_json(SEEN_PATH, seen)
+            storage.write_json(SEEN_PATH, seen)
         except OSError as e:
             log(f"Nie udało się zapisać {SEEN_PATH.name}: {e}")
 
 
 def message(config: dict, text: str, embed: dict | None = None) -> None:
-    """Wiadomość bez @everyone (ostrzeżenia, raport)."""
+    """A message without @everyone (warnings, report)."""
     log(text)
     if not config["webhook_url"]:
         return
@@ -149,8 +153,8 @@ def message(config: dict, text: str, embed: dict | None = None) -> None:
 
 
 class Health:
-    """Pilnuje, czy serwisy odpowiadają. Po 15 minutach samych błędów jednego serwisu wysyła ostrzeżenie
-    (bez @everyone), a gdy serwis wróci - wiadomość, że znowu działa."""
+    """Tracks whether the sites respond. After 15 minutes of nothing but errors from one site it sends a
+    warning (without @everyone), and when the site comes back - a message that it works again."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -158,6 +162,7 @@ class Health:
         self.alerted: set[str] = set()
 
     def ok(self, site: str, config: dict) -> None:
+        metrics.SITE_UP.labels(site).set(1)
         with self.lock:
             failure = self.failing.pop(site, None)
             alerted = site in self.alerted
@@ -167,6 +172,7 @@ class Health:
             message(config, f"✅ {discord_webhook.SITE_NAMES.get(site, site)} znowu działa (przerwa {minutes} min).")
 
     def fail(self, site: str, error: str, config: dict) -> None:
+        metrics.SITE_UP.labels(site).set(0)
         now = datetime.now()
         with self.lock:
             since = self.failing.get(site, (now, ""))[0]
@@ -183,9 +189,9 @@ health = Health()
 
 
 def group_searches(searches: list[Search], ebay_market: str = "") -> dict[str, list[Search]]:
-    """Grupuje przedmioty według strony do pobrania: najnowsze ogłoszenia z całej kategorii serwisu,
-    dopasowywane potem do każdego przedmiotu. Własny link w `szukaj` jest pobierany osobno.
-    eBay: kategoria na jednym rynku (np. EBAY_DE) - rynki zmieniają się z kroku na krok."""
+    """Groups items by the page to download: the newest listings of the whole marketplace category, then
+    matched against every item. A custom URL in `szukaj` is fetched separately.
+    eBay: the category on one marketplace (e.g. EBAY_DE) - marketplaces change from step to step."""
     groups: dict[str, list[Search]] = {}
     for search in searches:
         link = search.query.startswith("http")
@@ -201,13 +207,13 @@ def group_searches(searches: list[Search], ebay_market: str = "") -> dict[str, l
 
 
 def seen_key(key: str) -> str:
-    """eBay: wspólna pamięć dla wszystkich rynków (ta sama oferta bywa widoczna na kilku), więc bez rynku po #."""
+    """eBay: one memory for all marketplaces (the same offer may show up on several), so without the market after #."""
     return key.partition("#")[0]
 
 
 def bundle_sent(site: str, offer_id: str, seen: dict[str, list[str]], mark: bool = False) -> bool:
-    """Zestaw może wisieć w kilku pobieranych kategoriach naraz (np. Allegro: „wszystkie podzespoły”),
-    więc pamiętamy osobno, o których już powiadomiliśmy. mark=True zapisuje ofertę jako wysłaną."""
+    """A bundle can appear in several fetched categories at once (e.g. Allegro: "all components"), so we
+    remember separately which ones we have already alerted about. mark=True records the offer as sent."""
     key = f"zestawy|{site}"
     with _seen_lock:
         if mark:
@@ -216,7 +222,7 @@ def bundle_sent(site: str, offer_id: str, seen: dict[str, list[str]], mark: bool
 
 
 def series_sent(offer, seen: dict[str, list[str]], mark: bool = False) -> bool:
-    """Ta sama oferta wystawiona kilka razy przez jednego sprzedawcę - powiadamiamy tylko o pierwszej."""
+    """The same offer posted several times by one seller - we only alert about the first one."""
     key = "|".join([offer.site, offer.seller or offer.location, normalize(offer.title), str(offer.price)])
     with _seen_lock:
         if mark:
@@ -225,7 +231,7 @@ def series_sent(offer, seen: dict[str, list[str]], mark: bool = False) -> bool:
 
 
 def notify(config: dict, log_line: str, send) -> bool:
-    """Wypisuje ofertę i wysyła powiadomienie. False = nie udało się wysłać (spróbujemy w następnym obiegu)."""
+    """Logs the offer and sends the alert. False = sending failed (we'll retry in the next cycle)."""
     log(log_line)
     if not config["webhook_url"]:
         return True
@@ -233,12 +239,13 @@ def notify(config: dict, log_line: str, send) -> bool:
         send()
         return True
     except Exception as e:
+        metrics.ALERT_FAILURES.inc()
         log(f"  Błąd wysyłania na Discorda (spróbuję ponownie): {e}")
         return False
 
 
 def notify_bundle(bundle: Bundle, offer, site: str, seen: dict[str, list[str]], config: dict) -> bool:
-    """Powiadomienie o zestawie albo komputerze. False = nie udało się wysłać."""
+    """Alert about a bundle or a PC. False = sending failed."""
     if not bundle.matches(offer) or bundle_sent(site, offer.id, seen) or series_sent(offer, seen):
         return True
     names = " + ".join(p.name for p in bundle.parts)
@@ -248,25 +255,27 @@ def notify_bundle(bundle: Bundle, offer, site: str, seen: dict[str, list[str]], 
         return False
     bundle_sent(site, offer.id, seen, mark=True)
     series_sent(offer, seen, mark=True)
+    category = PCS if bundle.kind == "komputer" else "bundle"
+    metrics.ALERTS.labels(site, category, discord_webhook.tier(offer.price, bundle.used_value)).inc()
     return True
 
 
 def missing_model(site: str, searches: list[Search], text: str) -> bool:
-    """Czy oferta wygląda na model, którego nie ma w pliku kategorii (do raportu brakujących modeli).
-    Nie: oferty z eBay (obce języki, numery katalogowe), Allegro Lokalnie przy dyskach (tam lista to wszystkie
-    podzespoły) i oferty znanego modelu odrzucone przez wykluczenia (np. „uszkodzona”)."""
-    if site == EBAY or site == ALLEGRO and searches[0].category == "dyski":
+    """Whether the offer looks like a model that isn't in the category file (for the missing-models report).
+    No for: eBay offers (foreign languages, part numbers), Allegro Lokalnie drives (that list is all PC
+    components) and offers of a known model rejected by exclusions (e.g. "uszkodzona" = damaged)."""
+    if site == EBAY or site == ALLEGRO and searches[0].category == "drives":
         return False
     return not any(all(starts_word(word, text) for word in s.required) for s in searches)
 
 
 def handle_offer(offer, site: str, searches: list[Search], seen: dict[str, list[str]], config: dict, parts: list,
                  pcs: list | None) -> bool:
-    """Wycena jednej nowej oferty i ewentualne powiadomienie. False = nie udało się wysłać (spróbujemy ponownie)."""
+    """Values one new offer and possibly sends an alert. False = sending failed (we'll retry)."""
     if pcs is not None:
         pc = find_pc(offer, pcs)
         return notify_bundle(pc, offer, site, seen, config) if pc else True
-    # zestaw kilku rzeczy (np. procesor + RAM): porównujemy z sumą części, a nie z pojedynczym przedmiotem
+    # a bundle of several items (e.g. CPU + RAM): compared with the sum of the parts, not with a single item
     bundle = find_bundle(offer, parts)
     if bundle:
         return notify_bundle(bundle, offer, site, seen, config)
@@ -274,12 +283,12 @@ def handle_offer(offer, site: str, searches: list[Search], seen: dict[str, list[
     matching = [s for s in searches if s.describes(offer, text)]
     if not matching:
         if searches and config["report"] and missing_model(site, searches, text):
-            raport.note_unmatched(searches[0].category, offer)
+            report.note_unmatched(searches[0].category, offer)
         return True
-    # oferta pasuje do kilku wierszy (np. ogólny „RAM DDR5 32GB” i konkretny model) - liczy się najdokładniejszy
+    # the offer matches several rows (e.g. the generic "RAM DDR5 32GB" and a specific model) - the most specific wins
     search = max(matching, key=lambda s: len(s.required))
-    if site != EBAY:  # ceny z polskich serwisów uczą bota typowej ceny używanego
-        ceny.record(search, offer)
+    if site != EBAY:  # prices from Polish sites teach the bot the typical used price
+        prices.record(search, offer)
     if not search.matches(offer, text) or series_sent(offer, seen):
         return True
     line = (f"  NOWA [{search.category}] {search.name}: {offer.title} | {discord_webhook.format_price(offer.price)}"
@@ -287,16 +296,19 @@ def handle_offer(offer, site: str, searches: list[Search], seen: dict[str, list[
     if not notify(config, line, lambda: discord_webhook.send(config["webhook_url"], search, offer)):
         return False
     series_sent(offer, seen, mark=True)
+    metrics.ALERTS.labels(site, search.category, discord_webhook.tier(offer.price, search.estimated_price)).inc()
     return True
 
 
 def check_group(key: str, searches: list[Search], seen: dict[str, list[str]], config: dict, parts: list,
                 pcs: list | None = None, stats: dict | None = None) -> None:
-    """Pobiera jedną stronę ofert i powiadamia o nowych pasujących. pcs = części do wyceny gotowych komputerów
-    (strona z kategorii „komputery stacjonarne”) - wtedy każda oferta jest wyceniana z sumy części."""
+    """Downloads one page of offers and alerts about new matching ones. pcs = parts for valuing complete PCs
+    (a page from the "desktop computers" category) - then every offer is valued as the sum of its parts."""
     site, url = key.split("|", 1)
+    category = PCS if pcs is not None else searches[0].category if searches else ""
     offers = fetch_offers(site, url)
-    # pusta strona całej kategorii to awaria (np. zmiana budowy strony); własny link może mieć 0 wyników
+    metrics.OFFERS_FETCHED.labels(site, category).inc(len(offers))
+    # an empty page of a whole category is a failure (e.g. the page layout changed); a custom URL may have 0 results
     feed = pcs is not None or bool(searches) and url == category_feed_url(site, searches[0].category)
     if not offers and feed and site in (OLX, ALLEGRO):
         raise ValueError("strona kategorii bez ofert (zmieniła się budowa strony?)")
@@ -314,18 +326,19 @@ def check_group(key: str, searches: list[Search], seen: dict[str, list[str]], co
     failed = set()
     fresh = 0
     for offer in new_offers:
-        # pierwsze sprawdzenie: OLX i eBay podają datę dodania, więc powiadamiamy o ofertach z ostatnich 2 h
-        # (filtr niżej); Allegro Lokalnie daty nie podaje - tam tylko zapamiętujemy obecne oferty
+        # first check: OLX and eBay give the listing date, so we alert about offers from the last 2 h
+        # (filter below); Allegro Lokalnie has no date - there we only remember the current offers
         if first_time and not config["notify_existing"] and offer.created is None:
             continue
-        # OLX wypycha odświeżone i promowane stare ogłoszenia na górę - pomijamy je po dacie dodania (eBay tak samo)
+        # OLX pushes refreshed and promoted old listings to the top - we skip them by listing date (same for eBay)
         if offer.site in (OLX, EBAY) and offer.created and now - offer.created > config["olx_max_age"]:
             continue
         fresh += 1
         if not handle_offer(offer, site, searches, seen, config, parts, pcs):
             failed.add(offer.id)
+    metrics.OFFERS_FRESH.labels(site, category).inc(fresh)
 
-    # najnowsze na początku, żeby przycinanie usuwało najstarsze
+    # newest first, so that trimming removes the oldest
     with _seen_lock:
         limit = MAX_SEEN_EBAY if site == EBAY else MAX_SEEN_PER_SEARCH
         seen[key] = ([o.id for o in new_offers if o.id not in failed] + seen.get(key, []))[:limit]
@@ -335,7 +348,7 @@ def check_group(key: str, searches: list[Search], seen: dict[str, list[str]], co
 
 def check_site(groups: list[tuple[str, list[Search]]], seen: dict[str, list[str]], config: dict, parts: list,
                pcs: list | None = None, stats: dict | None = None) -> None:
-    """Sprawdza wszystkie wyszukiwania jednego serwisu. Przy blokadzie odpuszcza serwis do końca kroku."""
+    """Checks all searches of one site. When blocked, skips the site until the end of the step."""
     for key, searches in groups:
         site = key.split("|", 1)[0]
         try:
@@ -343,11 +356,13 @@ def check_site(groups: list[tuple[str, list[Search]]], seen: dict[str, list[str]
             health.ok(site, config)
         except http_client.Blocked as e:
             log(f"{e} - pomijam ten serwis w tym kroku")
+            metrics.FETCH_ERRORS.labels(site, "blocked").inc()
             health.fail(site, str(e), config)
             return
         except Exception as e:
             label = searches[0].category if searches else PCS
             log(f"Błąd przy [{label}] ({site}): {e}")
+            metrics.FETCH_ERRORS.labels(site, "error").inc()
             health.fail(site, str(e), config)
         save_seen(seen)
 
@@ -355,12 +370,12 @@ def check_site(groups: list[tuple[str, list[Search]]], seen: dict[str, list[str]
 def category_paths(categories_dir: Path) -> list[Path]:
     paths = sorted(categories_dir.glob("*.csv"))
     rank = {name: i for i, name in enumerate(CATEGORY_ORDER)}
-    return sorted(paths, key=lambda p: (rank.get(p.stem, len(rank)), p.stem))
+    return sorted(paths, key=lambda p: (rank.get(canonical(p.stem), len(rank)), p.stem))
 
 
 @dataclass
 class Prepared:
-    """Wiersze ze wszystkich kategorii z aktualnymi cenami i części do wyceny zestawów i komputerów."""
+    """Rows from all categories with current prices, and parts for valuing bundles and PCs."""
     by_category: dict[str, list[Search]]
     parts: list
     pcs: list
@@ -370,21 +385,25 @@ _prepared: dict = {"stamp": None, "value": None}
 
 
 def prepare(categories_dir: Path) -> Prepared:
-    """Liczone od nowa tylko po zmianie pliku CSV albo nowych cenach z ofert (co najwyżej co 5 minut)."""
+    """Recomputed only after a CSV file changes or new prices are learned from offers (at most every 5 minutes)."""
     paths = category_paths(categories_dir)
-    stamp = (tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in paths), ceny.version())
+    stamp = (tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in paths), prices.version())
     if _prepared["stamp"] != stamp:
-        searches = ceny.apply(load_all_searches(categories_dir))
+        searches = prices.apply(load_all_searches(categories_dir))
         by_category: dict[str, list[Search]] = {}
         for search in searches:
             by_category.setdefault(search.category, []).append(search)
         _prepared.update(stamp=stamp, value=Prepared(by_category, bundle_parts(searches), pc_parts(searches)))
+        # one row is one Search per site - count each row once
+        rows = Counter(s.category for s in {s.key: s for s in searches}.values())
+        for category, count in rows.items():
+            metrics.TRACKED_ITEMS.labels(category).set(count)
     return _prepared["value"]
 
 
 def check_category(category: str, prepared: Prepared, seen: dict[str, list[str]], config: dict, ebay_market: str = "",
                    stats: dict | None = None) -> None:
-    """Sprawdza wszystkie przedmioty jednej kategorii - każdy serwis we własnym wątku (ma osobny limit tempa)."""
+    """Checks all items of one category - each site in its own thread (it has its own rate limit)."""
     by_site: dict[str, list] = {}
     for key, group in group_searches(prepared.by_category.get(category, []), ebay_market).items():
         by_site.setdefault(group[0].site, []).append((key, group))
@@ -393,7 +412,7 @@ def check_category(category: str, prepared: Prepared, seen: dict[str, list[str]]
 
 def check_pcs(prepared: Prepared, seen: dict[str, list[str]], config: dict, ebay_market: str = "",
               stats: dict | None = None) -> None:
-    """Gotowe komputery: najnowsze z kategorii „komputery stacjonarne”, wycenione z sumy rozpoznanych części."""
+    """Complete PCs: the newest from the "desktop computers" category, valued as the sum of recognised parts."""
     by_site: dict[str, list] = {site: [(f"{site}|{category_feed_url(site, PCS)}", [])] for site in (OLX, ALLEGRO)}
     if ebay.configured():
         by_site[EBAY] = [(f"{EBAY}|{url}", []) for url in ebay.feed_urls(PCS, ebay_market)]
@@ -402,7 +421,7 @@ def check_pcs(prepared: Prepared, seen: dict[str, list[str]], config: dict, ebay
 
 def run_sites(by_site: dict[str, list], seen: dict[str, list[str]], config: dict, parts: list,
               pcs: list | None = None, stats: dict | None = None) -> None:
-    """Każdy serwis we własnym wątku (ma osobny limit tempa)."""
+    """Each site in its own thread (it has its own rate limit)."""
     threads = []
     for groups in by_site.values():
         random.shuffle(groups)
@@ -410,33 +429,33 @@ def run_sites(by_site: dict[str, list], seen: dict[str, list[str]], config: dict
         thread.start()
         threads.append(thread)
     for thread in threads:
-        while thread.is_alive():  # krótkie join, żeby Ctrl+C działało od razu
+        while thread.is_alive():  # short joins, so that Ctrl+C works immediately
             thread.join(0.5)
 
 
-OTHERS = "*pozostałe*"
+OTHERS = "*others*"
 
 
 class Queue:
-    """Kolejność sprawdzania kategorii. Ważne (domyślnie komputery, gpu, procesor, ram) idą `ratio` razy
-    częściej niż każda z pozostałych. Spośród pozostałych najpierw te, w których przybywa najwięcej nowych
-    ofert - ale żadna nie czeka dłużej niż max_gap."""
-    FLOOR = 2 / 60  # nawet w cichej kategorii zakładamy ok. 2 nowe oferty na godzinę
+    """Order of checking categories. Priority ones (by default pcs, gpu, cpu, ram) come up `ratio` times more
+    often than each of the others. Among the others, those that get the most new offers go first - but none
+    waits longer than max_gap."""
+    FLOOR = 2 / 60  # even a quiet category is assumed to get about 2 new offers an hour
 
     def __init__(self) -> None:
         self.credit: dict[str, float] = {}
         self.last: dict[str, float] = {}
-        self.rate: dict[str, float] = {}  # nowe oferty na minutę (średnia z ostatnich sprawdzeń)
+        self.rate: dict[str, float] = {}  # new offers per minute (average of recent checks)
 
     def next(self, categories: list[str], priority: list[str], ratio: float, max_gap: float, now: float) -> str:
         important = [c for c in categories if c in priority]
         others = [c for c in categories if c not in priority]
-        if not self.last and important:  # na start zawsze pierwsza ważna kategoria (komputery)
+        if not self.last and important:  # always start with the first priority category (PCs)
             return important[0]
         weights = {c: ratio for c in important}
         if others:
             weights[OTHERS] = len(others)
-        # „płynny round-robin z wagami”: każda pozycja zbiera swoją wagę, wybieramy tę z największym zapasem
+        # smooth weighted round-robin: each slot accumulates its weight, the one with the largest credit wins
         for name, weight in weights.items():
             self.credit[name] = self.credit.get(name, 0.0) + weight
         order = [*important, *([OTHERS] if others else [])]
@@ -458,16 +477,26 @@ class Queue:
         self.last[category] = now
 
 
+def _stop(signum, frame) -> None:
+    """SIGTERM (e.g. Kubernetes stopping the pod) ends the bot like Ctrl+C, so the state is saved."""
+    raise KeyboardInterrupt
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
+    signal.signal(signal.SIGTERM, _stop)
+    storage.DATA_DIR.mkdir(parents=True, exist_ok=True)
     setup_logging()
+    port = metrics.start_server()
+    if port:
+        log(f"Metryki Prometheus: http://0.0.0.0:{port}/metrics")
     config = load_config()
     if not config["webhook_url"]:
         log("UWAGA: brak webhook_url w config.ini - oferty będą tylko wypisywane w konsoli")
     seen = load_seen()
     apply_settings(config)
-    ceny.load()
-    raport.load()
+    prices.load()
+    report.load()
     log("eBay: " + ("włączony, rynki " + ", ".join(ebay.settings["markets"]) if ebay.configured()
                     else "wyłączony (brak client_id/client_secret w config.ini [ebay])"))
     log(f"Częściej sprawdzane ({config['priority_ratio']:g}×): {', '.join(config['priority'])}. Zatrzymanie: Ctrl+C")
@@ -484,26 +513,28 @@ def main() -> None:
             continue
 
         started = time.time()
-        ceny.refresh(started)
+        prices.refresh(started)
         prepared = prepare(categories_dir)
         markets = ebay.settings["markets"]
         market = markets[step % len(markets)]
-        # gotowe komputery nie mają własnego pliku CSV - wyceniane z części ze wszystkich kategorii
-        category = queue.next([PCS, *(p.stem for p in paths)], config["priority"], config["priority_ratio"],
-                              config["max_gap"].total_seconds(), started)
+        # complete PCs have no CSV file of their own - valued from parts of all categories
+        category = queue.next([PCS, *(canonical(p.stem) for p in paths)], config["priority"],
+                              config["priority_ratio"], config["max_gap"].total_seconds(), started)
         stats: dict = {}
         if category == PCS:
             check_pcs(prepared, seen, config, market, stats)
         else:
             check_category(category, prepared, seen, config, market, stats)
         queue.done(category, stats.get("fresh", 0), time.time())
+        metrics.step_done(category, time.time() - started)
+        metrics.PRICE_HISTORY.set(prices.history_size())
 
         if config["report"]:
-            raport.maybe_report(lambda text, embed: message(config, text, embed))
-        raport.save()
-        ceny.maybe_export(time.time())
+            report.maybe_report(lambda text, embed: message(config, text, embed))
+        report.save()
+        prices.maybe_export(time.time())
         interval = config["night_interval"] if is_night(config) else config["interval"]
-        # lekka losowość, żeby zapytania nie szły równo co do sekundy
+        # a little randomness, so that requests don't go out exactly on the second
         time.sleep(max(0.0, interval * random.uniform(0.85, 1.15) - (time.time() - started)))
 
 
@@ -513,4 +544,4 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         log("Zatrzymano.")
     finally:
-        raport.save(force=True)
+        report.save(force=True)
