@@ -8,7 +8,9 @@
 #   NAME_PREFIX=mybargainbot ALERT_EMAIL=me@example.com ./deploy/azure/deploy.sh
 #
 # Optional: RESOURCE_GROUP (default: <prefix>-rg), LOCATION (default: polandcentral),
-#           BUDGET (monthly budget, default 10; 0 = none), CONFIG (path to config.ini).
+#           BUDGET (monthly budget, default 10; 0 = none), CONFIG (path to config.ini),
+#           IMAGE_TAG (use bargainnotificator:<tag> already pushed to the registry instead of building it in Azure;
+#           needed where ACR Tasks are blocked, e.g. Azure for Students: the script prints how to push).
 # Run it again to deploy a new version or a changed config.ini.
 set -euo pipefail
 
@@ -55,14 +57,44 @@ output() {
   az deployment group show -g "$RESOURCE_GROUP" -n bargainnotificator --query "properties.outputs.$1.value" -o tsv
 }
 
+# an environment left in "express" mode (an earlier run of an older template) cannot mount Azure Files and its
+# mode cannot change, so delete it; the template then creates a workload-profiles one
+MODE="$(az resource show -g "$RESOURCE_GROUP" -n "${NAME_PREFIX}-env" --resource-type Microsoft.App/managedEnvironments \
+  --api-version 2026-07-01 --query properties.environmentMode -o tsv 2>/dev/null || true)"
+if [ -n "$MODE" ] && [ "$MODE" != "WorkloadProfiles" ]; then
+  echo "== Deleting the Container Apps environment in $MODE mode"
+  az resource delete -g "$RESOURCE_GROUP" -n "${NAME_PREFIX}-env" --resource-type Microsoft.App/managedEnvironments \
+    --api-version 2026-07-01
+fi
+
 echo "== Infrastructure: registry, Key Vault, storage, logs, Container Apps environment"
 deploy deployApp=false
 REGISTRY="$(output registryName)"
-IMAGE="$(output registryLoginServer)/bargainnotificator:$TAG"
+LOGIN_SERVER="$(output registryLoginServer)"
 
-echo "== Image: building $IMAGE in Azure Container Registry"
-az acr build --registry "$REGISTRY" --image "bargainnotificator:$TAG" --image bargainnotificator:latest \
-  "$ROOT" --output none
+if [ -n "${IMAGE_TAG:-}" ]; then
+  IMAGE="$LOGIN_SERVER/bargainnotificator:$IMAGE_TAG"
+  echo "== Image: using $IMAGE (pushed earlier)"
+  az acr repository show --name "$REGISTRY" --image "bargainnotificator:$IMAGE_TAG" --output none \
+    || { echo "Image bargainnotificator:$IMAGE_TAG is not in $REGISTRY - push it first." >&2; exit 1; }
+else
+  IMAGE="$LOGIN_SERVER/bargainnotificator:$TAG"
+  echo "== Image: building $IMAGE in Azure Container Registry"
+  if ! az acr build --registry "$REGISTRY" --image "bargainnotificator:$TAG" --image bargainnotificator:latest \
+       "$ROOT" --output none; then
+    cat >&2 <<EOF
+
+Building in Azure failed (some subscriptions, e.g. Azure for Students, block ACR Tasks). Build and push locally:
+  1. here:     az acr login --name $REGISTRY --expose-token --query accessToken -o tsv
+  2. locally (Docker Desktop, in the repository folder):
+       docker login $LOGIN_SERVER -u 00000000-0000-0000-0000-000000000000 -p <token from step 1>
+       docker build -t $LOGIN_SERVER/bargainnotificator:v1 .
+       docker push $LOGIN_SERVER/bargainnotificator:v1
+  3. here:     IMAGE_TAG=v1 NAME_PREFIX=$NAME_PREFIX ALERT_EMAIL=$ALERT_EMAIL bash deploy/azure/deploy.sh
+EOF
+    exit 1
+  fi
+fi
 
 echo "== App"
 deploy deployApp=true image="$IMAGE"

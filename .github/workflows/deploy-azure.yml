@@ -4,7 +4,7 @@
 # One-time setup:
 #   1. Create the infrastructure and the app once: NAME_PREFIX=... ./deploy/azure/deploy.sh
 #   2. Create an Entra ID app with a federated credential for this repository (OIDC - no client secret) and give it
-#      "Contributor" on the resource group.
+#      "Contributor" on the resource group and "AcrPush" on the registry.
 #   3. Repository secrets: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID.
 #      Repository variables: AZURE_RESOURCE_GROUP, ACR_NAME, CONTAINER_APP_NAME.
 # config.ini stays in Key Vault; change it by running deploy.sh again.
@@ -35,11 +35,14 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Build the image in Azure Container Registry
+      # built on the runner, not with az acr build: some subscriptions (e.g. Azure for Students) block ACR Tasks
+      - name: Build and push the image
         run: |
-          az acr build --registry "${{ vars.ACR_NAME }}" \
-            --image "bargainnotificator:${GITHUB_SHA::7}" --image bargainnotificator:latest .
-          echo "IMAGE=$(az acr show -n "${{ vars.ACR_NAME }}" --query loginServer -o tsv)/bargainnotificator:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          az acr login --name "${{ vars.ACR_NAME }}"
+          IMAGE="$(az acr show -n "${{ vars.ACR_NAME }}" --query loginServer -o tsv)/bargainnotificator:${GITHUB_SHA::7}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       - name: Roll out the new image
         run: |

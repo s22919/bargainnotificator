@@ -307,7 +307,7 @@ az login
 NAME_PREFIX=mojbot ALERT_EMAIL=ty@example.com ./deploy/azure/deploy.sh
 ```
 
-Potrzebne są Azure CLI i Python 3; oba są w [Azure Cloud Shell](https://shell.azure.com). Studenci mogą skorzystać z [Azure for Students](https://azure.microsoft.com/free/students/) (kredyt bez karty). Serwisy ogłoszeniowe chętniej blokują adresy IP z centrów danych niż domowe.
+Potrzebne są Azure CLI i Python 3; oba są w [Azure Cloud Shell](https://shell.azure.com). Studenci mogą skorzystać z [Azure for Students](https://azure.microsoft.com/free/students/) (kredyt bez karty). Na tej subskrypcji Azure nie zbuduje obrazu (ACR Tasks są zablokowane); skrypt wypisze wtedy, jak zbudować obraz lokalnie w Dockerze, wysłać go do rejestru i dokończyć wdrożenie z `IMAGE_TAG=v1`. Serwisy ogłoszeniowe chętniej blokują adresy IP z centrów danych niż domowe.
 
 ## Uwagi prawne
 

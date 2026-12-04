@@ -144,10 +144,20 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   }
 }
 
-resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
+resource environment 'Microsoft.App/managedEnvironments@2026-07-01' = {
   name: '${namePrefix}-env'
   location: location
   properties: {
+    // the mode must be explicit: without it Azure creates an "express" environment, which cannot mount
+    // Azure Files. The mode of an existing environment cannot change (deploy.sh deletes an express one).
+    // The Consumption profile is billed per use.
+    environmentMode: 'WorkloadProfiles'
+    workloadProfiles: [
+      {
+        name: 'Consumption'
+        workloadProfileType: 'Consumption'
+      }
+    ]
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {
@@ -158,7 +168,7 @@ resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   }
 }
 
-resource environmentStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
+resource environmentStorage 'Microsoft.App/managedEnvironments/storages@2026-07-01' = {
   parent: environment
   name: 'data'
   properties: {
@@ -182,6 +192,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
   }
   properties: {
     environmentId: environment.id
+    workloadProfileName: 'Consumption'
     configuration: {
       // no ingress: the bot only makes outgoing requests
       activeRevisionsMode: 'Single'

@@ -396,7 +396,7 @@ az login
 NAME_PREFIX=mybargainbot ALERT_EMAIL=you@example.com ./deploy/azure/deploy.sh
 ```
 
-Requirements: Azure CLI and Python 3. [Azure Cloud Shell](https://shell.azure.com) has both, so nothing has to be installed. [deploy.sh](deploy/azure/deploy.sh) creates the infrastructure, builds the image in the registry and starts the app; run it again to deploy a new version or a changed `config.ini`. It prints the commands for logs, for pausing the app (no compute cost) and for deleting everything (`az group delete`).
+Requirements: Azure CLI and Python 3. [Azure Cloud Shell](https://shell.azure.com) has both, so nothing has to be installed. [deploy.sh](deploy/azure/deploy.sh) creates the infrastructure, builds the image in the registry and starts the app; run it again to deploy a new version or a changed `config.ini`. It prints the commands for logs, for pausing the app (no compute cost) and for deleting everything (`az group delete`). Some subscriptions, Azure for Students among them, block building in the registry (ACR Tasks). The script then prints how to build the image locally with Docker, push it, and finish with `IMAGE_TAG=v1`.
 
 Students can use [Azure for Students](https://azure.microsoft.com/free/students/) (credit without a credit card). Note that marketplaces block datacenter IP addresses more readily than home connections; blocks show up in the logs as `blocked` fetch errors.
 
