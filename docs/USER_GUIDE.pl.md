@@ -1,6 +1,6 @@
 # Bargainnotificator
 
-[English](README.md) · **Polski**
+[English](REFERENCE.md) · **Polski** · [Powrót do README](../README.md)
 
 Co chwilę sprawdza nowe oferty na **OLX**, **Allegro Lokalnie** i (opcjonalnie) **eBay** z całej Europy z dostawą do Polski. Jeśli pojawi się oferta tańsza niż nowa sztuka w sklepie (albo, gdy ceny nowego nie ma lub jest niepewna, tańsza niż typowa używana minus marża), wysyła powiadomienie na Discorda z linkiem do oferty. Powiadomienie pokazuje dużą czcionką, o ile taniej wystawiono przedmiot, a Ty sam oceniasz, czy warto go kupić. Dobre oferty (poniżej typowej ceny używanego) oznaczają **@everyone**, pozostałe przychodzą po cichu.
 
@@ -180,7 +180,7 @@ Te same przedmioty, ale szacowana cena pochodzi ze wzoru, a nie z ogłoszeń:
 Jeśli któryś sklep zablokuje zapytania, skrypt go pomija i bierze cenę z drugiego. Oferty dużo tańsze niż 40% ceny premierowej są odrzucane, bo to zwykle akcesoria.
 Ceneo, x-kom (bezpośrednio), Media Expert, Komputronik i RTV Euro AGD blokują automatyczne zapytania albo ładują ceny dopiero w przeglądarce, więc nie są używane.
 
-Każda kategoria ma własne tempo utraty wartości, zapisane w [`depreciation.ini`](depreciation.ini) (np. procesory tracą wolniej niż dyski i zasilacze).
+Każda kategoria ma własne tempo utraty wartości, zapisane w [`depreciation.ini`](../depreciation.ini) (np. procesory tracą wolniej niż dyski i zasilacze).
 Dodatkowe kolumny: `rok_premiery`, `cena_premierowa`.
 Żeby program sprawdzał oferty według tych cen, ustaw w `config.ini`: `folder_kategorii = kategorie_test`.
 
@@ -245,7 +245,7 @@ Pliki tworzone przez program (każdy ma własne, nie trafiają do repozytorium):
 
 ## Docker, Kubernetes i Azure
 
-Szczegóły (lista metryk, alerty, koszty, CI/CD) są w [README po angielsku](README.md#running-in-docker).
+Szczegóły (lista metryk, alerty, koszty, CI/CD) są w [dokumentacji po angielsku](REFERENCE.md#running-in-docker).
 
 **Lokalnie w Dockerze** (bot + Prometheus + Grafana):
 
@@ -291,7 +291,7 @@ Skrypt zakłada klaster (tylko za pierwszym razem), buduje obraz, instaluje Prom
 
 Bot w klastrze ma własny stan (widziane oferty, nauczone ceny). Nie uruchamiaj go równocześnie ze `start.bat` na tym samym webhooku, bo każde powiadomienie przyjdzie dwa razy.
 
-**Azure (opcjonalnie).** Żeby bot działał przy wyłączonym komputerze, [deploy/azure/main.bicep](deploy/azure/main.bicep) uruchamia ten sam obraz w Azure, bez klastra Kubernetes:
+**Azure (opcjonalnie).** Żeby bot działał przy wyłączonym komputerze, [deploy/azure/main.bicep](../deploy/azure/main.bicep) uruchamia ten sam obraz w Azure, bez klastra Kubernetes:
 
 - Container Apps uruchamia kontener i restartuje go, gdy `/healthz` przestaje odpowiadać.
 - Container Registry przechowuje prywatny obraz, budowany w Azure.

@@ -15,7 +15,7 @@ IMAGE=bargainnotificator:local
 NAMESPACE=bargainnotificator
 
 for tool in docker kind kubectl helm; do
-  command -v "$tool" >/dev/null || { echo "Missing $tool - see 'Kubernetes (local)' in README.md." >&2; exit 1; }
+  command -v "$tool" >/dev/null || { echo "Missing $tool - see 'Kubernetes (local)' in docs/REFERENCE.md." >&2; exit 1; }
 done
 [ -f "$CONFIG" ] || { echo "Missing $CONFIG - copy config.example.ini and fill in webhook_url." >&2; exit 1; }
 
