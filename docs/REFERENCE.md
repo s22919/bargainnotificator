@@ -408,7 +408,7 @@ Students can use [Azure for Students](https://azure.microsoft.com/free/students/
   - schema validation of the Kubernetes manifests (kubeconform)
   - a `promtool` check of the alert rules
   - a Bicep build
-- [deploy-azure.yml](../.github/workflows/deploy-azure.yml) is started by hand. It builds the image in Azure Container Registry and rolls it out to Container Apps. It logs in to Azure with OIDC (federated credentials), so no Azure password is stored in GitHub. The required secrets and variables are listed at the top of the file.
+- [deploy-azure.yml](../.github/workflows/deploy-azure.yml) is started by hand. It builds the image on the GitHub runner, pushes it to Azure Container Registry and rolls it out to Container Apps. It logs in to Azure with OIDC through a managed identity with a federated credential, so no Azure password is stored in GitHub. The required secrets and variables are listed at the top of the file.
 
 ## Runtime files
 

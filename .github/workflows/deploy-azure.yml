@@ -3,11 +3,23 @@
 #
 # One-time setup:
 #   1. Create the infrastructure and the app once: NAME_PREFIX=... ./deploy/azure/deploy.sh
-#   2. Create an Entra ID app with a federated credential for this repository (OIDC - no client secret) and give it
-#      "Contributor" on the resource group and "AcrPush" on the registry.
-#   3. Repository secrets: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID.
+#   2. Let this repository log in to Azure without a password (OIDC): a user-assigned managed identity with a
+#      federated credential. A managed identity works where the tenant does not let users register apps (e.g.
+#      Azure for Students with a school account). In Azure Cloud Shell:
+#        az identity create -g <resource group> -n github-deploy
+#        az identity federated-credential create -g <resource group> --identity-name github-deploy \
+#          -n github-production --issuer https://token.actions.githubusercontent.com \
+#          --audiences api://AzureADTokenExchange \
+#          --subject "repo:<owner>@<owner id>/<repo>@<repo id>:environment:production"
+#      GitHub puts the owner and repository IDs in the subject. The exact value appears in the first failed
+#      login (AADSTS700213 "...presented assertion subject..."), or in the "id" fields of
+#      https://api.github.com/repos/<owner>/<repo> (repository) and its "owner" (owner).
+#      Then give the identity (its principalId) "Contributor" on the resource group and "AcrPush" on the registry.
+#   3. Create the environment "production" (Settings -> Environments); optionally add required reviewers.
+#   4. Repository secrets: AZURE_CLIENT_ID (the identity's clientId), AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID.
 #      Repository variables: AZURE_RESOURCE_GROUP, ACR_NAME, CONTAINER_APP_NAME.
-# config.ini stays in Key Vault; change it by running deploy.sh again.
+# config.ini stays in Key Vault; change it by running deploy.sh again (with IMAGE_TAG=<commit> where ACR Tasks
+# are blocked).
 name: Deploy to Azure
 
 on:
@@ -26,10 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Azure login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
